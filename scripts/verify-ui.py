@@ -17,10 +17,26 @@ with sync_playwright() as p:
     page.goto(base, wait_until='networkidle')
     page.get_by_role('heading', name='No lead left hanging.').wait_for()
     assert page.get_by_role('link', name='Callback workspace', exact=True).get_attribute('aria-current') == 'page'
+    for tid in [
+        'agents-odyssey-ascii',
+        'ascii-voice-orb',
+        'glyph-mound-voice-input',
+        'particle-agent',
+        'agent-plan',
+        'ai-agent-pipeline',
+    ]:
+        page.get_by_test_id(tid).first.wait_for(state='visible')
+    page.get_by_role('tab', name='Trace', exact=True).click()
+    page.get_by_role('tab', name='Plan', exact=True).click()
+    page.get_by_role('button', name='Policy', exact=True).click()
+    page.get_by_role('button', name='Live', exact=True).click()
     page.screenshot(path=str(output / 'workspace-desktop.png'), full_page=True)
     page.get_by_role('button', name='Run guided demo', exact=True).click()
     page.get_by_text('Complete · Voice-ready, remembered and recovered. Explore the saved trace.', exact=True).wait_for(timeout=45000)
     page.get_by_text('Demo booked · Thu 4:00 PM', exact=True).wait_for()
+    page.get_by_text('4/4 phases complete', exact=True).wait_for()
+    page.get_by_role('button', name='Dots', exact=True).click()
+    page.get_by_role('button', name='Glyph', exact=True).click()
     page.screenshot(path=str(output / 'workspace-booked.png'), full_page=True)
 
     def state():

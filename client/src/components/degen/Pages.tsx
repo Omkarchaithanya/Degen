@@ -30,6 +30,8 @@ import {
   ResourceLink,
   SectionHeading,
 } from "./Primitives";
+import { AiAgentPipeline } from "@/components/ui/ai-agent-pipeline";
+import { AgentsOdysseyAscii } from "@/components/ui/agents-odyssey-ascii";
 import type { useDegen } from "./useDegen";
 type Agent = ReturnType<typeof useDegen>;
 export function Callers({
@@ -255,6 +257,7 @@ export function Knowledge({
   );
 }
 export function ActivityPage({ state }: { state: StateResponse }) {
+  const activeCaller = state.callers.find(c => c.id === state.activeCallerId);
   return (
     <>
       <SectionHeading
@@ -274,6 +277,11 @@ export function ActivityPage({ state }: { state: StateResponse }) {
           Export activity
         </button>
       </SectionHeading>
+      <AiAgentPipeline
+        state={state}
+        caller={activeCaller}
+        className="activity-pipeline"
+      />
       <div className="activity-layout">
         <Panel>
           <div className="panel-header">
@@ -411,6 +419,11 @@ export function Evidence({ state }: { state: StateResponse }) {
           Export evidence
         </button>
       </SectionHeading>
+      <AgentsOdysseyAscii
+        active={live.length > 0 || recovered}
+        height={48}
+        label="SHOW THE WORK · VERIFIABLE TRI-AGENT EVIDENCE"
+      />
       <div className="evidence-grid">
         <Panel className="theme-proof">
           <div className="proof-icon">

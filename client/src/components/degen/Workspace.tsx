@@ -5,10 +5,8 @@ import {
   BrainCircuit,
   Check,
   CheckCircle2,
-  ChevronDown,
   Clock3,
   FileText,
-  Headphones,
   History,
   Info,
   Mic,
@@ -17,7 +15,6 @@ import {
   PhoneOff,
   Radio,
   Search,
-  Send,
   ShieldCheck,
   Sparkles,
   Square,
@@ -26,27 +23,37 @@ import {
   Workflow,
   Zap,
 } from "lucide-react";
-import type {
-  Caller,
-  KnowledgeRecord,
-  Message,
-  StateResponse,
-} from "@shared/degen";
+import type { Caller, KnowledgeRecord, Message } from "@shared/degen";
 import { Link } from "wouter";
 import { shortTime, ms } from "@/lib/degen";
 import {
   Badge,
   Empty,
-  Mark,
   Metric,
   Panel,
   SectionHeading,
   Waveform,
 } from "./Primitives";
+import { AgentsOdysseyAscii } from "@/components/ui/agents-odyssey-ascii";
+import {
+  AsciiVoiceOrb,
+  type VoiceOrbState,
+} from "@/components/ui/ascii-voice-orb";
+import GlyphMoundVoiceInput, {
+  type GlyphMoundVariant,
+} from "@/components/ui/glyph-mound-voice-input";
+import {
+  ParticleAgent,
+  type ParticleAgentMode,
+} from "@/components/ui/particle-agent";
+import { AgentPlan } from "@/components/ui/agent-plan";
+import { AiAgentPipeline } from "@/components/ui/ai-agent-pipeline";
 import type { useDegen } from "./useDegen";
 import type { useVoice } from "./useVoice";
+
 type Agent = ReturnType<typeof useDegen>;
 type Voice = ReturnType<typeof useVoice>;
+
 function elapsed(at: string | null) {
   if (!at) return "00:00";
   const seconds = Math.max(
@@ -59,6 +66,7 @@ function elapsed(at: string | null) {
     String(seconds % 60).padStart(2, "0")
   );
 }
+
 export function Transcript({
   caller,
   message,
@@ -134,6 +142,7 @@ export function Transcript({
     </div>
   );
 }
+
 export default function Workspace({
   agent,
   voice,
@@ -149,8 +158,14 @@ export default function Workspace({
   const [query, setQuery] = useState("");
   const [text, setText] = useState("");
   const [slot, setSlot] = useState(state.slots[0] || "Thu 4:00 PM");
+  const [moundVariant, setMoundVariant] = useState<GlyphMoundVariant>("glyph");
+  const [planTab, setPlanTab] = useState<"plan" | "trace">("plan");
+  const [agentPreview, setAgentPreview] = useState<"live" | ParticleAgentMode>(
+    "live"
+  );
   const [, tick] = useState(0);
   const thread = useRef<HTMLDivElement>(null);
+
   const caller = state.callers.find(value => value.id === state.activeCallerId);
   const connected = caller?.status === "connected";
   const messages = state.callers.flatMap(value => value.messages);
@@ -172,20 +187,56 @@ export default function Workspace({
       .toLowerCase()
       .includes(query.toLowerCase())
   );
+
+  // Derive real Voice Orb state from live browser speech & SSE stream
+  const orbState: VoiceOrbState = voice.listening
+    ? "listening"
+    : agent.pending?.callerId === caller?.id
+      ? "thinking"
+      : voice.speaking
+        ? "speaking"
+        : "idle";
+
+  // Derive real Particle Agent mode from live workspace execution
+  const liveParticleMode: ParticleAgentMode = voice.listening
+    ? "listening"
+    : agent.pending?.callerId === caller?.id
+      ? "thinking"
+      : voice.speaking
+        ? "voice"
+        : caller?.status === "interrupted"
+          ? "review"
+          : bookings.length > 0
+            ? "analyse"
+            : connected && (caller?.messages.length ?? 0) > 1
+              ? "research"
+              : "idle";
+
+  const activeParticleMode =
+    agentPreview === "live" ? liveParticleMode : agentPreview;
+
+  const sampleVoicePhrase =
+    caller?.course === "JEE"
+      ? "What is the JEE\u00a0fee and morning batch\u00a0timing?"
+      : "What is the NEET\u00a0fee with scholarship for evening\u00a0batches?";
+
   useEffect(() => {
     if (!connected) return;
     const timer = setInterval(() => tick(value => value + 1), 1000);
     return () => clearInterval(timer);
   }, [connected, caller?.lastContact]);
+
   useEffect(() => {
     if (thread.current) thread.current.scrollTop = thread.current.scrollHeight;
   }, [caller?.messages.length, agent.pending?.answer]);
+
   async function send(value = text) {
     if (!value.trim()) return;
     setText("");
     const answer = await agent.send(value);
     if (answer) voice.speak(answer.text);
   }
+
   return (
     <>
       <SectionHeading
@@ -212,6 +263,13 @@ export default function Workspace({
           <ArrowUpRight size={13} />
         </button>
       </SectionHeading>
+
+      <AgentsOdysseyAscii
+        active={Boolean(connected || voice.listening || agent.pending)}
+        height={46}
+        label="DEGEN DRIVE · AGENTS ODYSSEY TERMINAL"
+      />
+
       {agent.guide && (
         <div className="guide-banner">
           <Sparkles size={15} />
@@ -219,6 +277,7 @@ export default function Workspace({
           {agent.busy && <button onClick={agent.stopGuide}>Stop demo</button>}
         </div>
       )}
+
       <div className="metrics-grid">
         <Metric
           label="Missed-call queue"
@@ -250,86 +309,128 @@ export default function Workspace({
           icon={<Zap size={14} />}
         />
       </div>
+
       <div className="workspace-grid">
-        <Panel className="queue-panel">
-          <div className="panel-header">
-            <h2>
-              Callback queue <Badge>{state.callers.length}</Badge>
-            </h2>
-            <Phone size={13} className="text-muted" />
-          </div>
-          <label className="queue-search">
-            <Search size={13} />
-            <input
-              value={query}
-              onChange={event => setQuery(event.target.value)}
-              placeholder="Search callers…"
-              aria-label="Search callback queue"
-            />
-          </label>
-          <div className="queue-tabs">
-            <b>All callers</b>
-            <span>Sample workspace</span>
-            <Info size={10} />
-          </div>
-          <div className="queue-list">
-            {visible.map(value => (
-              <button
-                key={value.id}
-                className={
-                  "caller-row " + (caller?.id === value.id ? "selected" : "")
-                }
-                onClick={() => {
-                  voice.stop();
-                  void agent.callback(value.id);
-                }}
-                disabled={agent.busy}
-              >
-                <div className="caller-main">
-                  <span className={"avatar " + value.color}>
-                    {value.initials}
-                  </span>
-                  <div>
-                    <b>{value.name}</b>
-                    <small>{value.phone}</small>
+        {/* Left Column: Missed-call Queue + Particle Agent Persona */}
+        <div className="queue-stack">
+          <Panel className="queue-panel">
+            <div className="panel-header">
+              <h2>
+                Callback queue <Badge>{state.callers.length}</Badge>
+              </h2>
+              <Phone size={13} className="text-muted" />
+            </div>
+            <label className="queue-search">
+              <Search size={13} />
+              <input
+                value={query}
+                onChange={event => setQuery(event.target.value)}
+                placeholder="Search callers…"
+                aria-label="Search callback queue"
+              />
+            </label>
+            <div className="queue-tabs">
+              <b>All callers</b>
+              <span>Sample workspace</span>
+              <Info size={10} />
+            </div>
+            <div className="queue-list">
+              {visible.map(value => (
+                <button
+                  key={value.id}
+                  className={
+                    "caller-row " + (caller?.id === value.id ? "selected" : "")
+                  }
+                  onClick={() => {
+                    voice.stop();
+                    void agent.callback(value.id);
+                  }}
+                  disabled={agent.busy}
+                >
+                  <div className="caller-main">
+                    <span className={"avatar " + value.color}>
+                      {value.initials}
+                    </span>
+                    <div>
+                      <b>{value.name}</b>
+                      <small>{value.phone}</small>
+                    </div>
                   </div>
-                </div>
-                <p className="caller-detail">{value.context}</p>
-                <div className="caller-bottom">
-                  <Badge
-                    tone={
-                      value.status === "connected"
-                        ? "lime"
-                        : value.status === "interrupted"
-                          ? "coral"
-                          : ""
-                    }
-                  >
-                    {value.status === "idle" ? "Missed call" : value.status}
-                  </Badge>
-                  <span>
-                    {value.course} ·{" "}
-                    {value.attempts
-                      ? `Attempt ${value.attempts}`
-                      : "New caller"}
-                  </span>
-                </div>
-              </button>
-            ))}
-          </div>
-          {visible.length === 0 && (
-            <Empty title="No matching callers">
-              Try a different name or course.
-            </Empty>
-          )}
-          <div className="queue-footer">
-            <ShieldCheck size={15} />
-            <span>
-              Demo data only. No real phone calls are placed from this
-              workspace.
-            </span>
-          </div>
-        </Panel>
+                  <p className="caller-detail">{value.context}</p>
+                  <div className="caller-bottom">
+                    <Badge
+                      tone={
+                        value.status === "connected"
+                          ? "lime"
+                          : value.status === "interrupted"
+                            ? "coral"
+                            : ""
+                      }
+                    >
+                      {value.status === "idle" ? "Missed call" : value.status}
+                    </Badge>
+                    <span>
+                      {value.course} ·{" "}
+                      {value.attempts
+                        ? `Attempt ${value.attempts}`
+                        : "New caller"}
+                    </span>
+                  </div>
+                </button>
+              ))}
+            </div>
+            {visible.length === 0 && (
+              <Empty title="No matching callers">
+                Try a different name or course.
+              </Empty>
+            )}
+            <div className="queue-footer">
+              <ShieldCheck size={15} />
+              <span>
+                Demo data only. No real phone calls are placed from this
+                workspace.
+              </span>
+            </div>
+          </Panel>
+
+          <Panel className="particle-card">
+            <div className="context-title" style={{ marginBottom: 10 }}>
+              <h2>
+                <Sparkles size={13} color="var(--cyan)" />
+                Particle agent
+              </h2>
+              <Badge tone={agentPreview === "live" ? "lime" : "violet"}>
+                {agentPreview === "live" ? "LIVE" : "PREVIEW"}
+              </Badge>
+            </div>
+            <ParticleAgent mode={activeParticleMode} height={134} />
+            <div
+              className="particle-chips"
+              role="group"
+              aria-label="Particle agent mode"
+            >
+              {(
+                [
+                  ["live", "Live"],
+                  ["voice", "Voice"],
+                  ["research", "Research"],
+                  ["analyse", "Policy"],
+                ] as const
+              ).map(([modeKey, label]) => (
+                <button
+                  key={modeKey}
+                  type="button"
+                  className={agentPreview === modeKey ? "active" : ""}
+                  onClick={() => setAgentPreview(modeKey)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </Panel>
+        </div>
+
+        {/* Center Column: Voice AI Stage (ASCII Voice Orb + Transcript + Glyph Mound Voice Input + Composer) */}
         <Panel className="conversation-panel">
           <div className="panel-header">
             <h2>
@@ -373,18 +474,48 @@ export default function Workspace({
                   </small>
                 </div>
               </div>
-              <div className="call-controls">
-                <div className="audio-label">
-                  <Waveform active={voice.listening || voice.speaking} />
-                  <span>
-                    {voice.listening
-                      ? "Listening…"
+
+              <div className="voice-orb-stage">
+                <AsciiVoiceOrb
+                  state={orbState}
+                  level={
+                    voice.listening
+                      ? 0.85
                       : voice.speaking
-                        ? "Agent speaking"
-                        : "Voice ready"}
-                  </span>
+                        ? 0.9
+                        : agent.pending
+                          ? 0.65
+                          : 0.2
+                  }
+                  size={70}
+                  charSize={6.5}
+                />
+                <div className="voice-orb-meta">
+                  <div className="voice-orb-top">
+                    <Badge
+                      tone={
+                        orbState === "listening" || orbState === "speaking"
+                          ? "lime"
+                          : orbState === "thinking"
+                            ? "violet"
+                            : "cyan"
+                      }
+                    >
+                      ORB · {orbState.toUpperCase()}
+                    </Badge>
+                    <span className="orb-status-text">
+                      {voice.listening
+                        ? "Pulling voice ripples in…"
+                        : agent.pending
+                          ? "Scanning & decoding course records…"
+                          : voice.speaking
+                            ? "Streaming agent speech outward"
+                            : "Voice orb breathing · ready"}
+                    </span>
+                  </div>
+                  <Waveform active={voice.listening || voice.speaking} />
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
+                <div className="voice-orb-actions">
                   <button
                     className="icon-button"
                     title={
@@ -414,6 +545,7 @@ export default function Workspace({
                   </button>
                 </div>
               </div>
+
               <div className="thread" ref={thread} aria-live="polite">
                 {caller.messages.map(message => (
                   <Transcript
@@ -458,6 +590,7 @@ export default function Workspace({
                   </>
                 )}
               </div>
+
               {!connected && (
                 <div style={{ padding: "8px 13px", background: "#27291f" }}>
                   <button
@@ -470,7 +603,61 @@ export default function Workspace({
                   </button>
                 </div>
               )}
+
               <div className="composer-wrap">
+                <div className="mound-wrap">
+                  <div className="mound-head">
+                    <span>
+                      <Mic size={10} color="var(--lime)" />
+                      Glyph Mound Voice Input
+                    </span>
+                    <div
+                      className="mound-toggle"
+                      role="group"
+                      aria-label="Glyph mound style"
+                    >
+                      <button
+                        type="button"
+                        className={moundVariant === "glyph" ? "active" : ""}
+                        onClick={() => setMoundVariant("glyph")}
+                      >
+                        Glyph
+                      </button>
+                      <button
+                        type="button"
+                        className={moundVariant === "dots" ? "active" : ""}
+                        onClick={() => setMoundVariant("dots")}
+                      >
+                        Dots
+                      </button>
+                    </div>
+                  </div>
+                  <GlyphMoundVoiceInput
+                    variant={moundVariant}
+                    phrase={sampleVoicePhrase}
+                    placeholder={
+                      connected
+                        ? "Tap mound mic for voice dictation take"
+                        : "Resume callback to activate voice mound"
+                    }
+                    listeningLabel="Listening to caller…"
+                    autoPlay={false}
+                    inline
+                    cardHeight={96}
+                    disabled={!connected || agent.busy}
+                    externalPhase={
+                      voice.listening
+                        ? "listening"
+                        : agent.pending?.callerId === caller.id
+                          ? "thinking"
+                          : "idle"
+                    }
+                    onTranscript={spoken => {
+                      if (connected && !agent.busy) void send(spoken);
+                    }}
+                  />
+                </div>
+
                 <form
                   className="composer"
                   onSubmit={event => {
@@ -513,6 +700,7 @@ export default function Workspace({
                     <ArrowRight size={15} />
                   </button>
                 </form>
+
                 <div className="quick-replies">
                   {["Fees & scholarship", "Batch timings", "Free demo?"].map(
                     (label, index) => (
@@ -540,7 +728,7 @@ export default function Workspace({
             <div style={{ display: "flex", flex: 1, minHeight: 486 }}>
               <Empty
                 title="A second chance starts here."
-                icon={<Headphones size={23} />}
+                icon={<AsciiVoiceOrb state="idle" size={104} charSize={7} />}
               >
                 <span>
                   Choose a caller. Answer from the institute’s records, remember
@@ -555,11 +743,27 @@ export default function Workspace({
                   <Phone size={12} />
                   Call back {state.callers[0].name.split(" ")[0]}
                 </button>
-                <Waveform tall />
+                <div style={{ width: "100%", maxWidth: 390, marginTop: 14 }}>
+                  <GlyphMoundVoiceInput
+                    variant={moundVariant}
+                    phrase="Is there a seat in the NEET\u00a0evening batch with scholarship?"
+                    placeholder="Tap mic to connect & speak"
+                    autoPlay={false}
+                    inline
+                    cardHeight={92}
+                    disabled={agent.busy}
+                    onMicPress={() => {
+                      void agent.callback(state.callers[0].id);
+                      return true;
+                    }}
+                  />
+                </div>
               </Empty>
             </div>
           )}
         </Panel>
+
+        {/* Right Column: Personal Memory + Long-Horizon Agent Plan / Action Trace + Explicit Booking */}
         <div className="context-stack">
           <Panel className="context-card">
             <div className="context-title">
@@ -632,15 +836,49 @@ export default function Workspace({
               </>
             )}
           </Panel>
+
           <Panel className="context-card">
             <div className="context-title">
               <h2>
                 <Workflow size={13} color="var(--cyan)" />
-                Action trace
+                {planTab === "plan" ? "Agent plan" : "Action trace"}
               </h2>
-              <Badge>POLICY GATED</Badge>
+              <div
+                className="plan-tabs"
+                role="tablist"
+                aria-label="Execution view"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={planTab === "plan"}
+                  className={planTab === "plan" ? "active" : ""}
+                  onClick={() => setPlanTab("plan")}
+                >
+                  Plan
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={planTab === "trace"}
+                  className={planTab === "trace" ? "active" : ""}
+                  onClick={() => setPlanTab("trace")}
+                >
+                  Trace
+                </button>
+              </div>
             </div>
-            {state.trace.length ? (
+
+            {planTab === "plan" ? (
+              <AgentPlan
+                caller={caller}
+                bookings={state.bookings}
+                trace={state.trace}
+                activity={state.activity}
+                voiceListening={voice.listening}
+                pendingTurn={Boolean(agent.pending?.callerId === caller?.id)}
+              />
+            ) : state.trace.length ? (
               state.trace
                 .slice(0, 5)
                 .reverse()
@@ -687,6 +925,7 @@ export default function Workspace({
                 </div>
               </>
             )}
+
             {caller && bookings.length > 0
               ? bookings.map(booking => (
                   <div key={booking.id} className="booking-mini">
@@ -733,6 +972,15 @@ export default function Workspace({
           </Panel>
         </div>
       </div>
+
+      {/* Full-width Live AI Agent Pipeline (Speed · Action Layer · Usefulness · Execution) */}
+      <AiAgentPipeline
+        state={state}
+        caller={caller}
+        pendingTurn={Boolean(agent.pending)}
+        voiceListening={voice.listening}
+      />
+
       <div className="bottom-strip">
         <div className="capabilities">
           <span>

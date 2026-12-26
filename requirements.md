@@ -2,12 +2,18 @@
 
 ## User goal
 
-Build a working, creative, detailed web application for the Moss Inference Hackathon 2027, rather than another downloadable HTML mockup. Apply relevant supplied resources transparently; do not claim all linked sites or every webinar were consumed. Combine Voice AI, Personal Agents and Long-Horizon Agents within one useful admissions callback workflow. Carry the requested project brain/docs into the actual repository with current truthful status.
+Build a working, creative, detailed web application for the Moss Inference Hackathon 2027, rather than another downloadable HTML mockup. Apply relevant supplied resources transparently; do not claim all linked sites or every webinar were consumed. Combine Voice AI, Personal Agents and Long-Horizon Agents within one useful admissions callback workflow, emphasizing the four judging priorities: **Speed, Action Layer, Usefulness, and Execution**. Implement the user's chosen 21st.dev agent UI paradigms—**Glyph Mound Voice Input**, **ASCII Voice Orb**, **Particle Agent**, **AI Agent Pipeline**, **Agent Plan**, and **Agents Odyssey ASCII terminal canvas**—driven by real workspace state rather than decorative placeholders. Carry the requested project brain/docs into the actual repository with current truthful status.
 
 ## Acceptance
 
 1. Real React/TypeScript application with Express backend, database persistence and managed Preview, not a static showcase. Every nav item opens a working stable route.
-2. Responsive operator workspace: searchable/selectable synthetic missed-call queue, current caller and course, real callback state timer, live transcript, source receipts, memory context and trace. Clear empty/error/loading/disabled states and accessible keyboard controls.
+2. Responsive operator workspace with cohesive ASCII/particle instrument visuals:
+   - **Agents Odyssey ASCII** terminal signal banner framing the workspace and the four judging pillars (Speed, Action Layer, Usefulness, Execution) using live workspace state.
+   - **ASCII Voice Orb** (4 states: idle, listening, thinking, speaking) driving the Voice AI live conversation strip.
+   - **Glyph Mound Voice Input** (`glyph` / `dots` shimmering monospace mound with flying word particles) integrated into the conversation input stage alongside reliable typed input and quick replies.
+   - **Particle Agent** (cursor-tracking particle persona switching across idle, listening, research, thinking, voice, review, analyse states) reflecting live agent activity.
+   - **Agent Plan** (animated expandable multi-phase task plan with subtasks and assigned bounded tool/channel badges) reflecting real long-horizon progress and interruption checkpoints.
+   - **AI Agent Pipeline** (animated request-flow graph from trigger → course retrieval → inference core → parallel bounded action fan-out, with live stats and scrolling execution log) driven by real receipts and traces.
 3. Voice: optional user-started browser speech recognition and speech synthesis; honest support/permission errors and typed fallback. Never imply a real telephone call has occurred. Audio off by default.
 4. Personal memory: each caller retains course, preferred time, budget/language and past turns. Edits persist and influence replies. No fabricated past bookings.
 5. Long-horizon: interrupt and resume same caller, restoring transcript/decisions/next step; switching callers never mixes their state. Persist reload and backend restart via database.

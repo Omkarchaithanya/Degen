@@ -20,11 +20,11 @@ The production build emits non-fatal advisories for the platform configuration s
 
 ## Browser behavior exercised
 
-The latest run completed the guided NEET callback, interruption/resume, explicit internal booking, and a repeat run without duplicate bookings. Budget edits remained after a page reload. Caller memory, knowledge filtering/empty results, activity, evidence and integrations opened through real navigation. Switching to Rahul produced the JEE fee without NEET leakage, and the local receipt kept TTFT null.
+The latest run verified all six 21st.dev tri-agent UI instruments (`agents-odyssey-ascii`, `ascii-voice-orb`, `glyph-mound-voice-input`, `particle-agent`, `agent-plan`, `ai-agent-pipeline`) and their interactive controls (`Glyph`/`Dots` mound toggle, `Plan`/`Trace` tab switcher, `Particle agent` mode chips, and live `4/4 phases complete` long-horizon progress). It completed the guided NEET callback, interruption/resume, explicit internal booking, and a repeat run without duplicate bookings. Budget edits remained after a page reload. Caller memory, knowledge filtering/empty results, activity, evidence and integrations opened through real navigation. Switching to Rahul produced the JEE fee without NEET leakage, and the local receipt kept TTFT null.
 
 Navigation has stable accessible names independent of the queue badge, selected-page semantics and collapsed-label tooltips. The evidence page recognized recorded recovery. At a 390-pixel viewport, the closed sidebar was fully outside the workspace, hidden from accessibility tools and inert. The menu opened, closed with Escape, reopened and navigated successfully. The page had no horizontal overflow.
 
-Desktop idle/booked and mobile screenshots were captured and visually inspected. The final mobile screenshot has no sidebar overlay. The booked desktop view displays the latest execution steps in order and labels the booking as internal. Physical audio is not inferred from these images.
+Desktop standby, desktop booked, and mobile screenshots were captured and visually inspected. Visual QA caught and resolved standby orb-to-heading overlap, standby mound placeholder clipping, and narrow action-node text wrapping before final verification. The final mobile screenshot has no sidebar overlay or horizontal overflow. The booked desktop view displays the latest execution steps in order and labels the booking as internal. Physical audio is not inferred from these images.
 
 ## Backend regressions covered
 
