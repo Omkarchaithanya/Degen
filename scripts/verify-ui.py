@@ -14,6 +14,7 @@ with sync_playwright() as p:
     page = browser.new_page(viewport={'width': 1440, 'height': 1050}, device_scale_factor=1)
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
+    page.on('console', lambda msg: errors.append(msg.text) if msg.type == 'error' else None)
     page.goto(base, wait_until='networkidle')
     page.get_by_role('heading', name='No lead left hanging.').wait_for()
     assert page.get_by_role('link', name='Callback workspace', exact=True).get_attribute('aria-current') == 'page'

@@ -46,7 +46,7 @@ export function Empty({
     <div className="empty-view">
       <div className="empty-icon">{icon || <Radio size={22} />}</div>
       <h3>{title}</h3>
-      <p>{children}</p>
+      <div className="empty-body">{children}</div>
     </div>
   );
 }
