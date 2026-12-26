@@ -1,4 +1,4 @@
-import { int, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
+import { int, json, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
 
 /**
  * Core user table backing auth flow.
@@ -27,4 +27,13 @@ export const users = mysqlTable("users", {
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
 
-// TODO: Add your tables here
+/** Anonymous demo workspace snapshots keyed by a SHA-256 hash of X-Degen-Session. */
+export const degenSnapshots = mysqlTable("degen_snapshots", {
+  sessionHash: varchar("sessionHash", { length: 64 }).primaryKey(),
+  snapshot: json("snapshot").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type DegenSnapshot = typeof degenSnapshots.$inferSelect;
+export type InsertDegenSnapshot = typeof degenSnapshots.$inferInsert;

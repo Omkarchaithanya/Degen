@@ -1,0 +1,684 @@
+import { useState } from "react";
+import { toast } from "sonner";
+import {
+  ArrowUpRight,
+  BookOpen,
+  BrainCircuit,
+  CheckCircle2,
+  ClipboardList,
+  Database,
+  Download,
+  FileText,
+  Headphones,
+  KeyRound,
+  Layers3,
+  Mic,
+  Phone,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Workflow,
+  Zap,
+} from "lucide-react";
+import type { Caller, KnowledgeRecord, StateResponse } from "@shared/degen";
+import { Link } from "wouter";
+import { api, downloadJson, ms, shortTime } from "@/lib/degen";
+import {
+  Badge,
+  Empty,
+  Panel,
+  ResourceLink,
+  SectionHeading,
+} from "./Primitives";
+import type { useDegen } from "./useDegen";
+type Agent = ReturnType<typeof useDegen>;
+export function Callers({
+  agent,
+  onEdit,
+  onOpen,
+}: {
+  agent: Agent;
+  onEdit: (caller: Caller) => void;
+  onOpen: (id: string) => void;
+}) {
+  const state = agent.state!;
+  const [query, setQuery] = useState("");
+  return (
+    <>
+      <SectionHeading
+        eyebrow="Personal agents"
+        title="They shouldn’t have to repeat themselves."
+      />
+      <div className="page-toolbar">
+        <label className="queue-search">
+          <Search size={14} />
+          <input
+            aria-label="Search caller memory"
+            placeholder="Find a caller or course…"
+            value={query}
+            onChange={event => setQuery(event.target.value)}
+          />
+        </label>
+        <Badge tone="violet">PER-CALLER MEMORY</Badge>
+      </div>
+      <div className="directory-grid">
+        {state.callers
+          .filter(caller =>
+            (caller.name + caller.course)
+              .toLowerCase()
+              .includes(query.toLowerCase())
+          )
+          .map(caller => (
+            <Panel className="directory-card" key={caller.id}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                }}
+              >
+                <span className={"avatar " + caller.color}>
+                  {caller.initials}
+                </span>
+                <Badge
+                  tone={
+                    caller.status === "connected"
+                      ? "lime"
+                      : caller.status === "interrupted"
+                        ? "coral"
+                        : ""
+                  }
+                >
+                  {caller.status}
+                </Badge>
+              </div>
+              <h2>{caller.name}</h2>
+              <p>{caller.context}</p>
+              <div className="preference-grid">
+                <div>
+                  <span className="mini-label">Programme</span>
+                  <b>{caller.course}</b>
+                </div>
+                <div>
+                  <span className="mini-label">Preference</span>
+                  <b>{caller.preferences.time || "Not set"}</b>
+                </div>
+                <div>
+                  <span className="mini-label">Budget</span>
+                  <b>{caller.preferences.budget || "Not set"}</b>
+                </div>
+                <div>
+                  <span className="mini-label">Language</span>
+                  <b>{caller.preferences.language || "English"}</b>
+                </div>
+              </div>
+              <div className="memory-note">
+                {
+                  caller.messages.filter(value => value.role === "caller")
+                    .length
+                }{" "}
+                caller turns · {caller.attempts} callback starts
+                <br />
+                {caller.nextStep}
+              </div>
+              <button
+                className="btn subtle"
+                onClick={() => onEdit(caller)}
+                disabled={agent.busy}
+              >
+                <BrainCircuit size={12} />
+                Edit remembered preferences
+              </button>
+              <button
+                className="btn primary"
+                onClick={() => onOpen(caller.id)}
+                disabled={agent.busy}
+              >
+                <Phone size={12} />
+                {caller.messages.length
+                  ? "Resume conversation"
+                  : "Start callback"}
+                <ArrowUpRight size={13} />
+              </button>
+            </Panel>
+          ))}
+      </div>
+      <p className="page-footer">
+        Profiles are synthetic samples. Edits and conversations are saved only
+        to your isolated demo workspace.
+      </p>
+    </>
+  );
+}
+export function Knowledge({
+  state,
+  onSource,
+}: {
+  state: StateResponse;
+  onSource: (record: KnowledgeRecord) => void;
+}) {
+  const [course, setCourse] = useState("all");
+  const [query, setQuery] = useState("");
+  const visible = state.knowledge.filter(
+    record =>
+      (course === "all" ||
+        record.course === course ||
+        record.course === "all") &&
+      (record.text + record.title + record.tags.join(" "))
+        .toLowerCase()
+        .includes(query.toLowerCase())
+  );
+  return (
+    <>
+      <SectionHeading
+        eyebrow="Grounded, never guessed"
+        title="One source of truth."
+      />
+      <div className="page-toolbar">
+        <label className="queue-search">
+          <Search size={14} />
+          <input
+            value={query}
+            onChange={event => setQuery(event.target.value)}
+            placeholder="Search fees, policies or timings…"
+            aria-label="Search knowledge base"
+          />
+        </label>
+        <Badge tone="cyan">{state.knowledge.length} SEEDED RECORDS</Badge>
+      </div>
+      <div className="knowledge-layout">
+        <Panel className="knowledge-sidebar">
+          {[
+            ["all", "All knowledge"],
+            ["NEET", "NEET admissions"],
+            ["JEE", "JEE admissions"],
+          ].map(([value, label]) => (
+            <button
+              key={value}
+              onClick={() => setCourse(value)}
+              className={course === value ? "active" : ""}
+            >
+              <BookOpen size={13} />
+              {label}
+            </button>
+          ))}
+        </Panel>
+        <div className="knowledge-list">
+          {visible.length ? (
+            visible.map(record => (
+              <Panel className="knowledge-item" key={record.id}>
+                <div className="item-top">
+                  <span className="knowledge-icon">
+                    <FileText size={17} />
+                  </span>
+                  <div>
+                    <h2>{record.title}</h2>
+                    <small>
+                      {record.source} ·{" "}
+                      {record.course === "all"
+                        ? "Shared policy"
+                        : record.course}
+                    </small>
+                  </div>
+                  <button
+                    className="icon-button"
+                    onClick={() => onSource(record)}
+                    style={{ marginLeft: "auto" }}
+                    aria-label={`Inspect ${record.title}`}
+                  >
+                    <ArrowUpRight size={13} />
+                  </button>
+                </div>
+                <p>{record.text}</p>
+                <div className="tag-row">
+                  {record.tags.map(tag => (
+                    <Badge key={tag}>{tag}</Badge>
+                  ))}
+                </div>
+              </Panel>
+            ))
+          ) : (
+            <Panel>
+              <Empty title="No matching records">
+                Try a different phrase or clear the filter.
+              </Empty>
+            </Panel>
+          )}
+        </div>
+      </div>
+      <div className="evidence-note">
+        These are clearly labelled synthetic institute records. In live mode,
+        the named Moss index must contain the same current information. Unknown
+        questions are escalated rather than filled with invented facts.
+      </div>
+    </>
+  );
+}
+export function ActivityPage({ state }: { state: StateResponse }) {
+  return (
+    <>
+      <SectionHeading
+        eyebrow="Long-horizon agents"
+        title="Every step. Every outcome."
+      >
+        <button
+          className="btn subtle"
+          onClick={() =>
+            downloadJson(
+              { bookings: state.bookings, activity: state.activity },
+              "degen-drive-activity.json"
+            )
+          }
+        >
+          <Download size={13} />
+          Export activity
+        </button>
+      </SectionHeading>
+      <div className="activity-layout">
+        <Panel>
+          <div className="panel-header">
+            <h2>
+              <CheckCircle2 size={14} />
+              Bookings
+            </h2>
+            <Badge tone="lime">{state.bookings.length} SAVED</Badge>
+          </div>
+          {state.bookings.length ? (
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Caller</th>
+                    <th>Demo slot</th>
+                    <th>Outcome</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {state.bookings.map(booking => (
+                    <tr key={booking.id}>
+                      <td>
+                        {booking.callerName}
+                        <small>{booking.id}</small>
+                      </td>
+                      <td>
+                        {booking.slot}
+                        <small>{booking.course}</small>
+                      </td>
+                      <td>
+                        <Badge tone="lime">Booked internally</Badge>
+                        <small>No external delivery</small>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div style={{ padding: 17 }}>
+                {state.bookings.map(booking => (
+                  <div
+                    className="knowledge-item"
+                    key={booking.id}
+                    style={{
+                      padding: "13px 0",
+                      borderBottom: "1px solid var(--border)",
+                    }}
+                  >
+                    <span className="mini-label">
+                      Message draft · {booking.callerName}
+                    </span>
+                    <p style={{ fontSize: 11 }}>{booking.messageDraft}</p>
+                    <small className="text-muted">
+                      Prepared only · WhatsApp not connected
+                    </small>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <Empty
+              title="A booking, not another follow-up."
+              icon={<ClipboardList size={22} />}
+            >
+              Confirm a free demo from the callback workspace. Its saved outcome
+              and message draft appear here.
+            </Empty>
+          )}
+        </Panel>
+        <Panel>
+          <div className="panel-header">
+            <h2>Decision history</h2>
+            <Badge>{state.activity.length} EVENTS</Badge>
+          </div>
+          {state.activity.length ? (
+            <div className="timeline">
+              {state.activity
+                .slice()
+                .reverse()
+                .map(event => (
+                  <div key={event.id} className="activity-event">
+                    <span className="event-icon">
+                      <Workflow size={13} />
+                    </span>
+                    <div>
+                      <b>{event.title}</b>
+                      <p>{event.detail}</p>
+                      <time>
+                        {shortTime(event.at)} ·{" "}
+                        {state.callers.find(
+                          caller => caller.id === event.callerId
+                        )?.name || "Workspace"}
+                      </time>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          ) : (
+            <Empty title="The history starts with you.">
+              Start a callback to record the agent’s decisions, interruptions
+              and recovery steps.
+            </Empty>
+          )}
+        </Panel>
+      </div>
+    </>
+  );
+}
+export function Evidence({ state }: { state: StateResponse }) {
+  const receipts = state.callers
+    .flatMap(caller => caller.messages)
+    .filter(message => message.receipt)
+    .map(message => ({ ...message.receipt!, at: message.at }));
+  const live = receipts.filter(
+    receipt => receipt.mode === "moss" && receipt.ttftMs != null
+  );
+  const recovered = state.activity.some(event =>
+    /resum|recover|prior conversation restored/i.test(
+      event.type + event.title + event.detail
+    )
+  );
+  async function exportEvidence() {
+    try {
+      const data = await api<unknown>("export");
+      downloadJson(data, "degen-drive-evidence.json");
+    } catch (error) {
+      toast.error((error as Error).message);
+    }
+  }
+  return (
+    <>
+      <SectionHeading eyebrow="Show the work" title="Proof, not promises.">
+        <button className="btn primary" onClick={() => void exportEvidence()}>
+          <Download size={13} />
+          Export evidence
+        </button>
+      </SectionHeading>
+      <div className="evidence-grid">
+        <Panel className="theme-proof">
+          <div className="proof-icon">
+            <Mic size={18} />
+          </div>
+          <h2>Voice AI</h2>
+          <p>
+            User-started browser speech input and agent audio, backed by the
+            same conversation API. Phone-network calls are not connected.
+          </p>
+          <Badge>Browser-dependent · permission required</Badge>
+        </Panel>
+        <Panel className="theme-proof">
+          <div className="proof-icon">
+            <BrainCircuit size={18} />
+          </div>
+          <h2>Personal Agents</h2>
+          <p>
+            Course, budget, language and preferred times follow each caller.
+            Past conversation context is reused, not reset.
+          </p>
+          <Badge tone="violet">
+            {state.callers.reduce(
+              (sum, caller) => sum + caller.messages.length,
+              0
+            )}{" "}
+            messages retained
+          </Badge>
+        </Panel>
+        <Panel className="theme-proof">
+          <div className="proof-icon">
+            <Workflow size={18} />
+          </div>
+          <h2>Long-Horizon Agents</h2>
+          <p>
+            Interrupt, resume, inspect decisions and confirm a booking. The
+            state survives refresh through database persistence.
+          </p>
+          <Badge tone={recovered ? "cyan" : ""}>
+            {recovered ? "Recovery recorded" : "Try interrupt → resume"}
+          </Badge>
+        </Panel>
+      </div>
+      <Panel>
+        <div className="panel-header">
+          <h2>
+            <Zap size={14} />
+            Latency receipts
+          </h2>
+          <Badge tone={live.length ? "lime" : "coral"}>
+            {live.length
+              ? `${live.length} LIVE MOSS SAMPLES`
+              : "NO LIVE MOSS PROOF YET"}
+          </Badge>
+        </div>
+        {receipts.length ? (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Mode / intent</th>
+                  <th>TTFT</th>
+                  <th>Retrieval</th>
+                  <th>Processing</th>
+                  <th>Source</th>
+                </tr>
+              </thead>
+              <tbody>
+                {receipts.map((receipt, index) => (
+                  <tr key={index}>
+                    <td>{shortTime(receipt.at)}</td>
+                    <td>
+                      <Badge
+                        tone={
+                          receipt.mode === "moss"
+                            ? "lime"
+                            : receipt.mode === "fallback"
+                              ? "coral"
+                              : ""
+                        }
+                      >
+                        {receipt.mode}
+                      </Badge>
+                      <small>{receipt.intent}</small>
+                    </td>
+                    <td>
+                      {receipt.ttftMs == null
+                        ? "Not applicable"
+                        : `${ms(receipt.ttftMs)} ms`}
+                      <small>
+                        {receipt.mode === "moss" && receipt.ttftMs != null
+                          ? receipt.ttftMs < 200
+                            ? "Below 200 ms"
+                            : "Above target"
+                          : "No model token emitted"}
+                      </small>
+                    </td>
+                    <td>
+                      {ms(receipt.retrievalMs)} ms
+                      <small>
+                        {receipt.mode === "moss"
+                          ? "Moss timing header"
+                          : "Local record lookup"}
+                      </small>
+                    </td>
+                    <td>{ms(receipt.processingMs)} ms</td>
+                    <td>
+                      {receipt.sources.map(source => source.id).join(", ") ||
+                        "Escalated"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <Empty
+            title="Measurements begin with a conversation."
+            icon={<Zap size={22} />}
+          >
+            Run a callback. Local processing is labelled separately from Moss
+            TTFT.
+          </Empty>
+        )}
+      </Panel>
+      <div className="evidence-note">
+        <b>What counts as proof?</b> Moss TTFT is the elapsed time from the
+        upstream request to its first text token. Retrieval comes from{" "}
+        <code>X-Moss-Retrieve-Ms</code>. Local rules do not produce model
+        tokens, so their TTFT stays blank. The 200 ms / 10 ms figures are
+        targets—not invented results. Browser speech and network timing are not
+        included in inference TTFT.
+      </div>
+      <p className="section-subtitle">
+        All three themes support one workflow. Select only the theme(s) allowed
+        by the hackathon entry form; multi-track eligibility has not been
+        verified.
+      </p>
+      <div className="source-links">
+        <ResourceLink href="https://app.hidevs.xyz/hackathons/moss-inference-hackathon-2027?tab=info">
+          Official requirements
+        </ResourceLink>
+        <ResourceLink href="https://docs.moss.dev/docs/inference/streaming">
+          Moss streaming
+        </ResourceLink>
+        <ResourceLink href="https://docs.moss.dev/docs/inference/retrieval">
+          Retrieval timing
+        </ResourceLink>
+        <ResourceLink href="https://blog.cloudflare.com/code-mode/">
+          Code Mode inspiration
+        </ResourceLink>
+        <ResourceLink href="https://www.anthropic.com/engineering/building-effective-agents">
+          Agent patterns
+        </ResourceLink>
+      </div>
+    </>
+  );
+}
+export function Settings({ state }: { state: StateResponse }) {
+  return (
+    <>
+      <SectionHeading
+        eyebrow="Integration readiness"
+        title="Know what’s connected."
+      />
+      <div className="settings-grid">
+        <Panel className="integration-card">
+          <div className="integration-top">
+            <span className="integration-icon">
+              <Zap size={20} />
+            </span>
+            <h2>Moss Inference</h2>
+            <Badge tone={state.runtime.mossConfigured ? "lime" : "coral"}>
+              {state.runtime.mossConfigured
+                ? "Credentials configured"
+                : "Not configured"}
+            </Badge>
+          </div>
+          <p>
+            Server-only integration with streaming and colocated index
+            retrieval. Configured credentials do not prove a successful live
+            call—see Evidence for actual receipts.
+          </p>
+          <pre>
+            MOSS_PROJECT_ID
+            <br />
+            MOSS_PROJECT_KEY
+            <br />
+            MOSS_INDEX=institute
+            <br />
+            model: {state.runtime.model}
+          </pre>
+          <p className="subtle-caption">
+            Add credentials through the project’s protected settings, never in
+            the chat, browser bundle or repository.
+          </p>
+          <ResourceLink href="https://docs.moss.dev/docs/start/inference-quickstart">
+            Moss setup guide
+          </ResourceLink>
+        </Panel>
+        <Panel className="integration-card">
+          <div className="integration-top">
+            <span className="integration-icon">
+              <Database size={20} />
+            </span>
+            <h2>Workspace memory</h2>
+            <Badge
+              tone={state.runtime.persistence === "database" ? "lime" : "coral"}
+            >
+              {state.runtime.persistence === "database"
+                ? "Database backed"
+                : "Memory only"}
+            </Badge>
+          </div>
+          <p>
+            Caller preferences, transcripts, bookings and decision history are
+            scoped to this browser’s demo workspace. Database state survives
+            application restarts.
+          </p>
+          <div className="memory-note">
+            Synthetic contacts only. The browser holds a workspace access token.
+            Do not share the token or use this demo for real customer data.
+          </div>
+          <Link className="btn subtle" href="/callers">
+            <BrainCircuit size={13} />
+            Inspect caller memory
+          </Link>
+        </Panel>
+        <Panel className="integration-card">
+          <div className="integration-top">
+            <span className="integration-icon">
+              <Headphones size={20} />
+            </span>
+            <h2>Browser voice</h2>
+            <Badge>Optional</Badge>
+          </div>
+          <p>
+            Click the microphone while a callback is connected. Compatible
+            browsers request microphone permission. Turn on agent audio using
+            the speaker control. Typed input always remains available.
+          </p>
+          <p className="subtle-caption">
+            Browser recognition support and privacy behavior vary. A secure
+            HTTPS context and permission are required; this is not a telephony
+            integration.
+          </p>
+        </Panel>
+        <Panel className="integration-card">
+          <div className="integration-top">
+            <span className="integration-icon">
+              <Phone size={19} />
+            </span>
+            <h2>External actions</h2>
+            <Badge tone="coral">Not connected</Badge>
+          </div>
+          <p>
+            Phone calls, external calendars and WhatsApp delivery are not wired.
+            Confirming a demo saves an internal booking and prepares a message
+            draft. No external message or event is claimed.
+          </p>
+          <div className="source-links">
+            <Badge>Telephony: off</Badge>
+            <Badge>Calendar: off</Badge>
+            <Badge>WhatsApp: off</Badge>
+          </div>
+        </Panel>
+      </div>
+    </>
+  );
+}
