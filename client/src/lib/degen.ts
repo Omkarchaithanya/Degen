@@ -25,9 +25,16 @@ export async function api<T = StateResponse>(
     throw new Error(data.error || "The request could not be completed.");
   return data as T;
 }
+export interface TurnStageEvent {
+  stage: "retrieving" | "inferring" | "persisting";
+  detail: string;
+  retrievalMs?: number;
+  sourceCount?: number;
+}
 export async function streamTurn(
   text: string,
-  onDelta: (delta: string) => void
+  onDelta: (delta: string) => void,
+  onStage?: (stage: TurnStageEvent) => void
 ): Promise<StreamComplete> {
   const response = await fetch("/api/degen/turn", {
     method: "POST",
@@ -51,6 +58,13 @@ export async function streamTurn(
       .join("\n");
     if (!payload) return;
     const event = JSON.parse(payload);
+    if (event.type === "stage" && onStage)
+      onStage({
+        stage: event.stage,
+        detail: event.detail,
+        retrievalMs: event.retrievalMs,
+        sourceCount: event.sourceCount,
+      });
     if (event.type === "delta") onDelta(event.text);
     if (event.type === "complete")
       result = { state: event.state, message: event.message };

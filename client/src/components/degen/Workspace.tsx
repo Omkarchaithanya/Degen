@@ -189,9 +189,18 @@ export default function Workspace({
   );
 
   // Derive real Voice Orb state from live browser speech & SSE stream
+  const isPendingTurn = Boolean(
+    agent.pending && caller && agent.pending.callerId === caller.id
+  );
+  const liveStage = agent.live.stage;
+
   const orbState: VoiceOrbState = voice.listening
     ? "listening"
-    : agent.pending?.callerId === caller?.id
+    : isPendingTurn ||
+        liveStage === "retrieving" ||
+        liveStage === "inferring" ||
+        liveStage === "persisting" ||
+        liveStage === "booking"
       ? "thinking"
       : voice.speaking
         ? "speaking"
@@ -200,20 +209,39 @@ export default function Workspace({
   // Derive real Particle Agent mode from live workspace execution
   const liveParticleMode: ParticleAgentMode = voice.listening
     ? "listening"
-    : agent.pending?.callerId === caller?.id
-      ? "thinking"
-      : voice.speaking
-        ? "voice"
-        : caller?.status === "interrupted"
-          ? "review"
-          : bookings.length > 0
-            ? "analyse"
-            : connected && (caller?.messages.length ?? 0) > 1
-              ? "research"
-              : "idle";
+    : liveStage === "retrieving" || liveStage === "connecting"
+      ? "research"
+      : liveStage === "inferring" || isPendingTurn
+        ? "thinking"
+        : liveStage === "booking" || liveStage === "persisting"
+          ? "analyse"
+          : liveStage === "interrupting" || liveStage === "recovering"
+            ? "review"
+            : voice.speaking
+              ? "voice"
+              : caller?.status === "interrupted"
+                ? "review"
+                : bookings.length > 0
+                  ? "analyse"
+                  : connected && (caller?.messages.length ?? 0) > 1
+                    ? "research"
+                    : "idle";
 
   const activeParticleMode =
     agentPreview === "live" ? liveParticleMode : agentPreview;
+
+  const particleCaption =
+    agentPreview !== "live"
+      ? `Previewing ${agentPreview} formation`
+      : voice.listening
+        ? "Listening · browser microphone live"
+        : voice.speaking
+          ? `Speaking reply to ${caller?.name.split(" ")[0] ?? "caller"}`
+          : agent.live.stage !== "idle"
+            ? agent.live.detail
+            : caller
+              ? `Tracking ${caller.name.split(" ")[0]} · ${caller.course} memory active`
+              : "Standby · move cursor or start callback";
 
   const sampleVoicePhrase =
     caller?.course === "JEE"
@@ -403,7 +431,11 @@ export default function Workspace({
                 {agentPreview === "live" ? "LIVE" : "PREVIEW"}
               </Badge>
             </div>
-            <ParticleAgent mode={activeParticleMode} height={134} />
+            <ParticleAgent
+              mode={activeParticleMode}
+              caption={particleCaption}
+              height={198}
+            />
             <div
               className="particle-chips"
               role="group"
@@ -414,6 +446,7 @@ export default function Workspace({
                   ["live", "Live"],
                   ["voice", "Voice"],
                   ["research", "Research"],
+                  ["thinking", "Think"],
                   ["analyse", "Policy"],
                 ] as const
               ).map(([modeKey, label]) => (
@@ -483,7 +516,7 @@ export default function Workspace({
                       ? 0.85
                       : voice.speaking
                         ? 0.9
-                        : agent.pending
+                        : isPendingTurn || liveStage !== "idle"
                           ? 0.65
                           : 0.2
                   }
@@ -506,10 +539,11 @@ export default function Workspace({
                     <span className="orb-status-text">
                       {voice.listening
                         ? "Pulling voice ripples in…"
-                        : agent.pending
-                          ? "Scanning & decoding course records…"
+                        : agent.live.stage !== "idle" &&
+                            agent.live.stage !== "completed"
+                          ? agent.live.detail
                           : voice.speaking
-                            ? "Streaming agent speech outward"
+                            ? "Speaking grounded response…"
                             : "Voice orb breathing · ready"}
                     </span>
                   </div>
@@ -725,7 +759,7 @@ export default function Workspace({
               </div>
             </>
           ) : (
-            <div style={{ display: "flex", flex: 1, minHeight: 486 }}>
+            <div className="standby-fill">
               <Empty
                 title="A second chance starts here."
                 icon={<AsciiVoiceOrb state="idle" size={104} charSize={7} />}
@@ -759,6 +793,69 @@ export default function Workspace({
                   />
                 </div>
               </Empty>
+
+              <div className="standby-dock">
+                <div className="standby-dock-head">
+                  <Sparkles size={12} color="var(--lime)" />
+                  <span>INSTANT LIVE SCENARIOS · ONE CLICK</span>
+                </div>
+                <div className="standby-scenarios">
+                  {[
+                    {
+                      callerId: "priya",
+                      tag: "NEET · Priya",
+                      label: "Ask fees & scholarship",
+                      prompt:
+                        "What is the NEET fee and scholarship range for evening batches?",
+                    },
+                    {
+                      callerId: "rahul",
+                      tag: "JEE · Rahul",
+                      label: "Check morning timings & fee",
+                      prompt: "What is the JEE fee and morning batch timing?",
+                    },
+                    {
+                      callerId: "sneha",
+                      tag: "NEET · Sneha",
+                      label: "Check demo slots & refund",
+                      prompt:
+                        "What demo session slots are available and what is the refund policy?",
+                    },
+                  ].map(item => (
+                    <button
+                      key={item.callerId}
+                      type="button"
+                      className="scenario-chip"
+                      disabled={agent.busy}
+                      onClick={() =>
+                        void agent.quickLaunch(item.callerId, item.prompt)
+                      }
+                    >
+                      <small>{item.tag}</small>
+                      <b>{item.label}</b>
+                      <ArrowRight size={11} />
+                    </button>
+                  ))}
+                </div>
+                <div className="standby-pillars">
+                  <div>
+                    <span>VOICE AI</span>
+                    <b>Orb + Glyph Mound</b>
+                  </div>
+                  <div>
+                    <span>PERSONAL MEMORY</span>
+                    <b>{state.knowledge.length} course records</b>
+                  </div>
+                  <div>
+                    <span>LONG-HORIZON</span>
+                    <b>MySQL checkpoints</b>
+                  </div>
+                  <div>
+                    <span>ACTION LAYER</span>
+                    <b>{state.slots.length} policy-gated slots</b>
+                  </div>
+                </div>
+              </div>
             </div>
           )}
         </Panel>
@@ -876,7 +973,7 @@ export default function Workspace({
                 trace={state.trace}
                 activity={state.activity}
                 voiceListening={voice.listening}
-                pendingTurn={Boolean(agent.pending?.callerId === caller?.id)}
+                pendingTurn={isPendingTurn}
               />
             ) : state.trace.length ? (
               state.trace
@@ -977,8 +1074,10 @@ export default function Workspace({
       <AiAgentPipeline
         state={state}
         caller={caller}
+        live={agent.live}
         pendingTurn={Boolean(agent.pending)}
         voiceListening={voice.listening}
+        voiceSpeaking={voice.speaking}
       />
 
       <div className="bottom-strip">

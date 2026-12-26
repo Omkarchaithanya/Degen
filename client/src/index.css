@@ -472,7 +472,7 @@ button {
   display: grid;
   grid-template-columns: 238px minmax(310px, 1fr) 260px;
   gap: 14px;
-  align-items: start;
+  align-items: stretch;
 }
 .panel-header {
   padding: 15px;
@@ -1922,26 +1922,36 @@ button {
   flex-direction: column;
   gap: 14px;
   min-width: 0;
+  height: 100%;
 }
 .queue-stack .queue-panel {
   min-height: 0;
 }
 .particle-card {
   padding: 16px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.particle-card .particle-stage {
+  flex: 1;
+  min-height: 198px;
+  height: auto !important;
 }
 .particle-chips {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 5px;
-  margin-top: 10px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+  margin-top: 0;
 }
 .particle-chips button {
   border: 1px solid rgba(255, 255, 255, 0.08);
   background: #14171c;
   color: #9ba2ae;
   border-radius: 6px;
-  padding: 5px 4px;
-  font-size: 9.5px;
+  padding: 5px 2px;
+  font-size: 9px;
   font-weight: 550;
   cursor: pointer;
   transition: 150ms;
@@ -2501,5 +2511,365 @@ button {
   }
   .pipe-fanout {
     grid-template-columns: 1fr;
+  }
+}
+
+/* =========================================================
+   Fine-tuned Equal-Height Workspace, Live Telemetry & 3D HUD
+   ========================================================= */
+
+.panel {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.conversation-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.conversation-panel .thread {
+  flex: 1;
+  min-height: 300px;
+  height: auto;
+}
+
+.context-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  height: 100%;
+}
+
+.context-stack > .context-card:last-child {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.context-stack > .context-card:last-child .booking-mini,
+.context-stack > .context-card:last-child .book-control {
+  margin-top: auto;
+}
+
+/* Standby fill & live scenario quick-launch dock */
+.standby-fill {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  justify-content: space-between;
+  padding: 6px 14px 14px;
+  gap: 14px;
+}
+
+.standby-fill .empty-view {
+  margin: auto;
+  padding: 22px 16px 8px;
+}
+
+.standby-dock {
+  border-radius: 10px;
+  background: linear-gradient(180deg, #14181e 0%, #111419 100%);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.standby-dock-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 9px;
+  letter-spacing: 0.9px;
+  color: #a4acb8;
+}
+
+.standby-scenarios {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.scenario-chip {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: #171b22;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  text-align: left;
+  color: #e9edf4;
+  cursor: pointer;
+  transition:
+    border-color 160ms,
+    background 160ms,
+    transform 160ms;
+}
+
+.scenario-chip:hover:not(:disabled) {
+  border-color: rgba(213, 248, 107, 0.45);
+  background: #1e241b;
+  transform: translateY(-1px);
+}
+
+.scenario-chip small {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 8.5px;
+  color: var(--cyan);
+  letter-spacing: 0.4px;
+}
+
+.scenario-chip b {
+  font-size: 10.5px;
+  font-weight: 560;
+  line-height: 1.3;
+  padding-right: 14px;
+}
+
+.scenario-chip svg {
+  position: absolute;
+  right: 8px;
+  bottom: 9px;
+  color: var(--lime);
+  opacity: 0.75;
+}
+
+.standby-pillars {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.standby-pillars > div {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.standby-pillars span {
+  display: block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 8px;
+  letter-spacing: 0.7px;
+  color: #7c8492;
+}
+
+.standby-pillars b {
+  display: block;
+  font-size: 10px;
+  font-weight: 550;
+  color: #d6dce6;
+  margin-top: 2px;
+}
+
+/* Upgraded ParticleAgent 3D HUD */
+.particle-stage {
+  box-shadow: inset 0 0 28px rgba(0, 0, 0, 0.45);
+}
+
+.particle-hud-top {
+  position: absolute;
+  top: 8px;
+  left: 9px;
+  right: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 8.5px;
+  letter-spacing: 0.8px;
+}
+
+.particle-hud-top > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+}
+
+.particle-pulse-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  box-shadow: 0 0 8px currentColor;
+  animation: livePulse 1.6s ease-in-out infinite;
+}
+
+.particle-hud-dim {
+  color: rgba(164, 172, 186, 0.58);
+  font-size: 8px;
+}
+
+.particle-hud-bottom {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  padding: 6px 9px;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(13, 16, 20, 0.92) 55%
+  );
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 9px;
+  color: #b7bfcc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Live Pipeline Ticker & Active Focus */
+.pipeline-panel.working {
+  border-color: rgba(213, 248, 107, 0.32);
+}
+
+.live-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: currentColor;
+  margin-right: 4px;
+}
+
+.live-dot.pulsing {
+  animation: livePulse 1.1s ease-in-out infinite;
+}
+
+@keyframes livePulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.75);
+  }
+}
+
+.pipeline-ticker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background: #12151a;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  color: #9ba3b0;
+}
+
+.pipeline-ticker.active {
+  background: linear-gradient(
+    90deg,
+    rgba(213, 248, 107, 0.08) 0%,
+    rgba(133, 217, 231, 0.05) 55%,
+    #12151a 100%
+  );
+  color: #e4ebf5;
+}
+
+.ticker-label {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.9px;
+  color: var(--cyan);
+  flex-shrink: 0;
+}
+
+.pipeline-ticker.active .ticker-label {
+  color: var(--lime);
+}
+
+.ticker-text {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ticker-metric {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(133, 217, 231, 0.12);
+  color: var(--cyan);
+  font-size: 9px;
+}
+
+.pipe-chip {
+  margin-left: auto;
+  font-style: normal;
+  font-size: 8px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #8f96a3;
+}
+
+.pipe-chip.live {
+  background: rgba(213, 248, 107, 0.18);
+  color: var(--lime);
+}
+
+.pipe-chip.live.cyan {
+  background: rgba(133, 217, 231, 0.2);
+  color: var(--cyan);
+}
+
+.pipe-chip.live.violet {
+  background: rgba(185, 165, 249, 0.22);
+  color: var(--violet);
+}
+
+.pipe-node.live-focus,
+.pipe-tool.live-focus {
+  box-shadow: 0 0 18px rgba(213, 248, 107, 0.14);
+}
+
+.pipe-log-row.inflight {
+  background: linear-gradient(90deg, rgba(213, 248, 107, 0.12), #171b22);
+  border-left-color: var(--lime);
+}
+
+.pipe-log-kind.live {
+  background: rgba(213, 248, 107, 0.22);
+  color: var(--lime);
+}
+
+.pipe-log-kind.write {
+  background: rgba(185, 165, 249, 0.18);
+  color: #cdbdf9;
+}
+
+@media (max-width: 1120px) {
+  .standby-scenarios {
+    grid-template-columns: 1fr;
+  }
+  .standby-pillars {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .particle-chips {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .pipeline-ticker {
+    padding: 8px 12px;
+    flex-wrap: wrap;
   }
 }

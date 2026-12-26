@@ -1,7 +1,8 @@
 "use client";
 
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import {
+  Activity as ActivityIcon,
   BrainCircuit,
   CalendarCheck2,
   Database,
@@ -12,21 +13,41 @@ import {
   Zap,
 } from "lucide-react";
 import type { Caller, StateResponse } from "@shared/degen";
+import type { LiveTelemetry } from "@/components/degen/useDegen";
 import { ms, shortTime } from "@/lib/degen";
 
 export interface AiAgentPipelineProps {
   state: StateResponse;
   caller?: Caller;
+  live?: LiveTelemetry;
   pendingTurn?: boolean;
   voiceListening?: boolean;
+  voiceSpeaking?: boolean;
   className?: string;
 }
+
+const STAGE_LABELS: Record<string, string> = {
+  idle: "STANDBY",
+  connecting: "CONNECTING",
+  listening: "LISTENING",
+  retrieving: "RETRIEVING",
+  inferring: "INFERRING",
+  persisting: "PERSISTING",
+  interrupting: "CHECKPOINTING",
+  recovering: "RECOVERING",
+  booking: "POLICY GATE",
+  saving_prefs: "SYNCING MEMORY",
+  speaking: "SPEAKING",
+  completed: "SYNCED",
+};
 
 export function AiAgentPipeline({
   state,
   caller,
+  live,
   pendingTurn = false,
   voiceListening = false,
+  voiceSpeaking = false,
   className = "",
 }: AiAgentPipelineProps) {
   const allReceipts = state.callers
@@ -45,28 +66,69 @@ export function AiAgentPipeline({
     caller && state.bookings.some(b => b.callerId === caller.id)
   );
   const blockedCount = state.trace.filter(s => s.status === "blocked").length;
-  const recentLogs = state.trace.slice(0, 6);
+  const recentLogs = state.trace.slice(0, 7);
+
+  const activeStage = voiceListening
+    ? "listening"
+    : live && live.stage !== "idle"
+      ? live.stage
+      : voiceSpeaking
+        ? "speaking"
+        : pendingTurn
+          ? "inferring"
+          : "idle";
+
+  const isWorking = activeStage !== "idle" && activeStage !== "completed";
+
+  const triggerLive =
+    activeStage === "connecting" ||
+    activeStage === "listening" ||
+    activeStage === "recovering";
+  const retrievalLive = activeStage === "retrieving";
+  const inferenceLive =
+    activeStage === "inferring" || activeStage === "speaking" || pendingTurn;
+  const actionLive =
+    activeStage === "persisting" ||
+    activeStage === "booking" ||
+    activeStage === "interrupting" ||
+    activeStage === "saving_prefs";
 
   const triggerActive = Boolean(
-    caller?.status === "connected" || voiceListening
+    triggerLive || caller?.status === "connected" || voiceListening
   );
   const retrievalActive = Boolean(
-    pendingTurn || (latestReceipt && latestReceipt.retrievalMs != null)
+    retrievalLive ||
+    pendingTurn ||
+    (latestReceipt && latestReceipt.retrievalMs != null)
   );
-  const inferenceActive = Boolean(pendingTurn || latestReceipt);
+  const inferenceActive = Boolean(inferenceLive || latestReceipt);
   const memoryActive = Boolean(
-    caller && (caller.messages.length > 0 || caller.attempts > 0)
+    activeStage === "saving_prefs" ||
+    activeStage === "persisting" ||
+    activeStage === "recovering" ||
+    (caller && (caller.messages.length > 0 || caller.attempts > 0))
   );
-  const capacityActive = state.trace.some(
-    t => t.tool === "check-demo-capacity"
-  );
-  const bookingActive = callerBooked || state.bookings.length > 0;
+  const capacityActive =
+    activeStage === "booking" ||
+    state.trace.some(t => t.tool === "check-demo-capacity");
+  const bookingActive =
+    activeStage === "booking" || callerBooked || state.bookings.length > 0;
   const draftActive = bookingActive;
+
+  const tickerText = voiceListening
+    ? "Microphone live · capturing caller speech before streaming to backend…"
+    : voiceSpeaking
+      ? `Speaking grounded reply to ${caller?.name.split(" ")[0] ?? "caller"}…`
+      : live?.detail ||
+        (caller
+          ? `Monitoring ${caller.name} (${caller.course}) · ready for next turn or policy-gated action`
+          : "Standby · connect a caller or click Run guided demo to watch live execution");
 
   return (
     <section
       data-testid="ai-agent-pipeline"
-      className={`panel pipeline-panel ${className}`}
+      data-stage={activeStage}
+      className={`panel pipeline-panel ${isWorking ? "working" : ""} ${className}`}
       aria-label="Live AI agent execution pipeline"
     >
       <div className="panel-header">
@@ -75,6 +137,15 @@ export function AiAgentPipeline({
           Live agent execution pipeline
         </h2>
         <div className="pipeline-header-badges">
+          <span
+            className={`pill ${isWorking ? "lime" : activeStage === "completed" ? "cyan" : ""}`}
+          >
+            <span
+              className={`live-dot ${isWorking ? "pulsing" : ""}`}
+              aria-hidden="true"
+            />
+            {STAGE_LABELS[activeStage] ?? activeStage.toUpperCase()}
+          </span>
           <span className="pill cyan">
             {latestReceipt?.mode === "moss"
               ? "MOSS FASTLANE-1"
@@ -88,31 +159,55 @@ export function AiAgentPipeline({
         </div>
       </div>
 
+      {/* Live real-time stage ticker */}
+      <div className={`pipeline-ticker ${isWorking ? "active" : ""}`}>
+        <ActivityIcon
+          size={12}
+          color={isWorking ? "var(--lime)" : "var(--cyan)"}
+        />
+        <span className="ticker-label">
+          {isWorking ? "LIVE NOW" : "PIPELINE"}
+        </span>
+        <span className="ticker-text">{tickerText}</span>
+        {live?.retrievalMs != null && (
+          <span className="ticker-metric">
+            {ms(live.retrievalMs)} ms lookup
+          </span>
+        )}
+      </div>
+
       <div className="pipeline-body">
         <div className="pipeline-stage-wrap">
           <div className="pipeline-flow">
             {/* Stage 1: Trigger */}
             <motion.div
-              className={`pipe-node ${triggerActive ? "active lime" : ""}`}
+              className={`pipe-node ${triggerActive ? "active lime" : ""} ${triggerLive ? "live-focus" : ""}`}
               animate={
-                pendingTurn || voiceListening
+                triggerLive
                   ? {
                       borderColor: [
-                        "rgba(213,248,107,0.35)",
-                        "rgba(213,248,107,0.85)",
-                        "rgba(213,248,107,0.35)",
+                        "rgba(213,248,107,0.45)",
+                        "rgba(213,248,107,0.95)",
+                        "rgba(213,248,107,0.45)",
                       ],
                     }
                   : undefined
               }
-              transition={{ duration: 1.6, repeat: Infinity }}
+              transition={{ duration: 1.1, repeat: Infinity }}
             >
               <div className="pipe-node-top">
                 <Radio size={13} color="var(--lime)" />
                 <span>01 · TRIGGER</span>
+                <em className={`pipe-chip ${triggerLive ? "live" : ""}`}>
+                  {triggerLive ? "LIVE" : triggerActive ? "ON" : "IDLE"}
+                </em>
               </div>
               <b>
-                {voiceListening ? "Browser Voice Input" : "Callback / Turn"}
+                {voiceListening
+                  ? "Browser Voice Input"
+                  : activeStage === "recovering"
+                    ? "Recovery Reconnect"
+                    : "Callback / Turn"}
               </b>
               <small>
                 {caller
@@ -123,12 +218,12 @@ export function AiAgentPipeline({
 
             <div className="pipe-connector" aria-hidden="true">
               <span className={`pipe-wire ${triggerActive ? "lit" : ""}`} />
-              {(triggerActive || pendingTurn) && (
+              {(triggerActive || isWorking) && (
                 <motion.span
                   className="pipe-packet lime"
                   animate={{ x: [0, 26], opacity: [0, 1, 0] }}
                   transition={{
-                    duration: 1.1,
+                    duration: triggerLive || retrievalLive ? 0.65 : 1.35,
                     repeat: Infinity,
                     ease: "linear",
                   }}
@@ -138,29 +233,34 @@ export function AiAgentPipeline({
 
             {/* Stage 2: Retrieval */}
             <motion.div
-              className={`pipe-node ${retrievalActive ? "active cyan" : ""}`}
+              className={`pipe-node ${retrievalActive ? "active cyan" : ""} ${retrievalLive ? "live-focus" : ""}`}
               animate={
-                pendingTurn
+                retrievalLive
                   ? {
                       borderColor: [
-                        "rgba(133,217,231,0.35)",
-                        "rgba(133,217,231,0.85)",
-                        "rgba(133,217,231,0.35)",
+                        "rgba(133,217,231,0.45)",
+                        "rgba(133,217,231,0.98)",
+                        "rgba(133,217,231,0.45)",
                       ],
                     }
                   : undefined
               }
-              transition={{ duration: 1.4, repeat: Infinity }}
+              transition={{ duration: 1.0, repeat: Infinity }}
             >
               <div className="pipe-node-top">
                 <Database size={13} color="var(--cyan)" />
                 <span>02 · RETRIEVAL</span>
+                <em className={`pipe-chip ${retrievalLive ? "live cyan" : ""}`}>
+                  {retrievalLive ? "LIVE" : retrievalActive ? "HIT" : "IDLE"}
+                </em>
               </div>
               <b>Course-Filtered Index</b>
               <small>
-                {latestReceipt
-                  ? `${latestReceipt.mode === "moss" ? "X-Moss-Retrieve-Ms" : "Local lookup"}: ${ms(latestReceipt.retrievalMs)} ms · ${latestReceipt.sources.length} src`
-                  : `${state.knowledge.length} synthetic records ready`}
+                {retrievalLive
+                  ? `Scanning ${caller?.course ?? "course"} records…`
+                  : latestReceipt
+                    ? `${latestReceipt.mode === "moss" ? "X-Moss-Retrieve-Ms" : "Local lookup"}: ${ms(latestReceipt.retrievalMs)} ms · ${latestReceipt.sources.length} src`
+                    : `${state.knowledge.length} synthetic records ready`}
               </small>
             </motion.div>
 
@@ -168,13 +268,13 @@ export function AiAgentPipeline({
               <span
                 className={`pipe-wire ${retrievalActive ? "lit cyan" : ""}`}
               />
-              {(retrievalActive || pendingTurn) && (
+              {(retrievalActive || isWorking) && (
                 <motion.span
                   className="pipe-packet cyan"
                   animate={{ x: [0, 26], opacity: [0, 1, 0] }}
                   transition={{
-                    duration: 1.1,
-                    delay: 0.25,
+                    duration: retrievalLive || inferenceLive ? 0.65 : 1.35,
+                    delay: 0.2,
                     repeat: Infinity,
                     ease: "linear",
                   }}
@@ -184,13 +284,28 @@ export function AiAgentPipeline({
 
             {/* Stage 3: Inference Agent */}
             <motion.div
-              className={`pipe-node core ${inferenceActive ? "active violet" : ""}`}
-              animate={pendingTurn ? { scale: [1, 1.02, 1] } : undefined}
-              transition={{ duration: 1.1, repeat: Infinity }}
+              className={`pipe-node core ${inferenceActive ? "active violet" : ""} ${inferenceLive ? "live-focus" : ""}`}
+              animate={
+                inferenceLive
+                  ? {
+                      borderColor: [
+                        "rgba(185,165,249,0.45)",
+                        "rgba(185,165,249,0.98)",
+                        "rgba(185,165,249,0.45)",
+                      ],
+                    }
+                  : undefined
+              }
+              transition={{ duration: 1.0, repeat: Infinity }}
             >
               <div className="pipe-node-top">
                 <BrainCircuit size={13} color="var(--violet)" />
                 <span>03 · INFERENCE CORE</span>
+                <em
+                  className={`pipe-chip ${inferenceLive ? "live violet" : ""}`}
+                >
+                  {inferenceLive ? "LIVE" : inferenceActive ? "DONE" : "IDLE"}
+                </em>
               </div>
               <b>
                 {latestReceipt?.mode === "moss"
@@ -198,25 +313,29 @@ export function AiAgentPipeline({
                   : "Local Rules Engine"}
               </b>
               <small>
-                {latestReceipt?.mode === "moss"
-                  ? `TTFT ${ms(latestReceipt.ttftMs)} ms · ${latestReceipt.intent}`
-                  : latestReceipt
-                    ? `TTFT — (local) · ${ms(latestReceipt.processingMs)} ms`
-                    : "Streaming SSE · keys server-only"}
+                {inferenceLive
+                  ? voiceSpeaking
+                    ? "Speaking grounded answer…"
+                    : "Streaming SSE response…"
+                  : latestReceipt?.mode === "moss"
+                    ? `TTFT ${ms(latestReceipt.ttftMs)} ms · ${latestReceipt.intent}`
+                    : latestReceipt
+                      ? `TTFT — (local) · ${ms(latestReceipt.processingMs)} ms`
+                      : "Streaming SSE · keys server-only"}
               </small>
             </motion.div>
 
             <div className="pipe-connector" aria-hidden="true">
               <span
-                className={`pipe-wire ${inferenceActive ? "lit violet" : ""}`}
+                className={`pipe-wire ${inferenceActive || actionLive ? "lit violet" : ""}`}
               />
-              {inferenceActive && (
+              {(inferenceActive || actionLive) && (
                 <motion.span
                   className="pipe-packet violet"
                   animate={{ x: [0, 26], opacity: [0, 1, 0] }}
                   transition={{
-                    duration: 1.2,
-                    delay: 0.45,
+                    duration: actionLive ? 0.65 : 1.35,
+                    delay: 0.35,
                     repeat: Infinity,
                     ease: "linear",
                   }}
@@ -226,7 +345,9 @@ export function AiAgentPipeline({
 
             {/* Stage 4: Parallel Bounded Action Fan-Out */}
             <div className="pipe-fanout">
-              <div className={`pipe-tool ${memoryActive ? "lit" : ""}`}>
+              <div
+                className={`pipe-tool ${memoryActive ? "lit" : ""} ${activeStage === "saving_prefs" || activeStage === "persisting" || activeStage === "recovering" ? "live-focus" : ""}`}
+              >
                 <BrainCircuit size={12} color="var(--violet)" />
                 <div>
                   <b>Caller Memory</b>
@@ -237,7 +358,9 @@ export function AiAgentPipeline({
                   </span>
                 </div>
               </div>
-              <div className={`pipe-tool ${capacityActive ? "lit" : ""}`}>
+              <div
+                className={`pipe-tool ${capacityActive ? "lit" : ""} ${activeStage === "booking" ? "live-focus" : ""}`}
+              >
                 <ShieldCheck size={12} color="var(--cyan)" />
                 <div>
                   <b>Capacity Policy Gate</b>
@@ -248,7 +371,9 @@ export function AiAgentPipeline({
                   </span>
                 </div>
               </div>
-              <div className={`pipe-tool ${bookingActive ? "lit lime" : ""}`}>
+              <div
+                className={`pipe-tool ${bookingActive ? "lit lime" : ""} ${activeStage === "booking" ? "live-focus" : ""}`}
+              >
                 <CalendarCheck2 size={12} color="var(--lime)" />
                 <div>
                   <b>Internal Booking</b>
@@ -319,24 +444,46 @@ export function AiAgentPipeline({
             <small>{state.trace.length} events</small>
           </div>
           <div className="pipeline-log-rows">
-            {recentLogs.length ? (
-              recentLogs.map(step => (
-                <div
-                  key={step.id}
-                  className={`pipe-log-row ${step.status === "blocked" ? "blocked" : ""}`}
+            <AnimatePresence initial={false}>
+              {isWorking && (
+                <motion.div
+                  key={`live-${activeStage}`}
+                  initial={{ opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0 }}
+                  className="pipe-log-row inflight"
                 >
-                  <time>{shortTime(step.at)}</time>
-                  <span className="pipe-log-kind">{step.kind}</span>
-                  <b>{step.tool}</b>
-                  <p>{step.detail}</p>
+                  <span className="pipe-log-kind live">LIVE</span>
+                  <b>{STAGE_LABELS[activeStage] ?? activeStage}</b>
+                  <p>{tickerText}</p>
+                </motion.div>
+              )}
+              {recentLogs.length ? (
+                recentLogs.map(step => (
+                  <motion.div
+                    key={step.id}
+                    initial={{ opacity: 0, y: -6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.2 }}
+                    className={`pipe-log-row ${step.status === "blocked" ? "blocked" : ""}`}
+                  >
+                    <time>{shortTime(step.at)}</time>
+                    <span
+                      className={`pipe-log-kind ${step.kind === "WRITE" ? "write" : ""}`}
+                    >
+                      {step.kind}
+                    </span>
+                    <b>{step.tool}</b>
+                    <p>{step.detail}</p>
+                  </motion.div>
+                ))
+              ) : !isWorking ? (
+                <div className="pipe-log-empty">
+                  Start a callback, pick a quick scenario, or run the guided
+                  demo to watch real READ/WRITE steps stream live.
                 </div>
-              ))
-            ) : (
-              <div className="pipe-log-empty">
-                Start a callback or run the guided demo to watch real READ/WRITE
-                steps stream across the pipeline.
-              </div>
-            )}
+              ) : null}
+            </AnimatePresence>
           </div>
         </div>
       </div>

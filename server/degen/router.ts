@@ -236,15 +236,18 @@ export function createDegenRouter(): Router {
         const retrievalStarted = performance.now();
         res.status(200).set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no" });
         res.flushHeaders();
+        res.write(`data: ${JSON.stringify({ type: "stage", stage: "retrieving", detail: `Filtering ${caller.course} records & recalling ${caller.name.split(" ")[0]}'s preferences…` })}\n\n`);
         const sources = courseKnowledge(caller.course, text);
         const localRetrievalMs = performance.now() - retrievalStarted;
         addMessage(caller, "caller", text);
         addTrace(workspace, "retrieve-course-context", "READ", sources.length ? "success" : "blocked", sources.length ? `Retrieved ${caller.course}-filtered seed records.` : "No grounded seed record matched; escalation required.");
+        res.write(`data: ${JSON.stringify({ type: "stage", stage: "inferring", detail: sources.length ? `Matched ${sources.length} ${caller.course} record${sources.length === 1 ? "" : "s"} in ${localRetrievalMs.toFixed(1)} ms · generating reply…` : "No grounded course record matched · preparing escalation…", retrievalMs: localRetrievalMs, sourceCount: sources.length })}\n\n`);
         let streamed = false;
         const result = await generateReply(caller, text, sources, delta => {
           streamed = true;
           res.write(`data: ${JSON.stringify({ type: "delta", text: delta })}\n\n`);
         }, localRetrievalMs);
+        res.write(`data: ${JSON.stringify({ type: "stage", stage: "persisting", detail: "Saving conversation, caller memory, and action trace to MySQL…" })}\n\n`);
         caller.status = "connected";
         caller.nextStep = result.receipt.sources.length ? "Confirm the caller's decision or schedule the next step" : "Escalate the unanswered question to admissions";
         const message = addMessage(caller, "agent", result.text, result.receipt);
