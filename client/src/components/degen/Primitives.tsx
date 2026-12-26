@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { HTMLAttributes, ReactNode } from "react";
 import { ArrowUpRight, Radio, Sparkles } from "lucide-react";
 export function Mark({ small = false }: { small?: boolean }) {
   return (
@@ -27,11 +27,16 @@ export function Badge({
 export function Panel({
   children,
   className = "",
-}: {
+  ...rest
+}: HTMLAttributes<HTMLElement> & {
   children: ReactNode;
   className?: string;
 }) {
-  return <section className={"panel " + className}>{children}</section>;
+  return (
+    <section className={"panel " + className} {...rest}>
+      {children}
+    </section>
+  );
 }
 export function Empty({
   title,

@@ -1,10 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
 import { Router } from "express";
-import type { Caller, StateResponse, Workspace } from "@shared/degen";
+import type { Caller, Course, StateResponse, Workspace } from "@shared/degen";
 import { addActivity, addMessage, addTrace, callbackGreeting, courseKnowledge, getCaller, isAllowedSlot, newBooking, toStateResponse } from "./domain";
 import { generateReply, mossConfigured } from "./moss";
 import { DegenStore } from "./persistence";
+import {
+  buildStructuredJoin,
+  extractLivePreferences,
+  retrieveHybridRag,
+  routeNextAction,
+} from "./rag";
 
 const SESSION_HEADER = "X-Degen-Session";
 const sessionQueues = new Map<string, Promise<unknown>>();
@@ -233,20 +239,53 @@ export function createDegenRouter(): Router {
         const store = await DegenStore.create(hash);
         const workspace = await store.load();
         const caller = connectedCaller(workspace);
-        const retrievalStarted = performance.now();
         res.status(200).set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no" });
         res.flushHeaders();
         res.write(`data: ${JSON.stringify({ type: "stage", stage: "retrieving", detail: `Filtering ${caller.course} records & recalling ${caller.name.split(" ")[0]}'s preferences…` })}\n\n`);
-        const sources = courseKnowledge(caller.course, text);
-        const localRetrievalMs = performance.now() - retrievalStarted;
+        const extractedPreferences = extractLivePreferences(text);
+        if (Object.keys(extractedPreferences).length > 0) {
+          caller.preferences = { ...caller.preferences, ...extractedPreferences };
+        }
+        const structuredJoin = buildStructuredJoin(workspace, caller, extractedPreferences);
+        const retrieval = retrieveHybridRag(caller.course, text);
+        const sources = retrieval.sources;
+        const localRetrievalMs = retrieval.retrievalMs;
+        const alreadyBooked = workspace.bookings.some(b => b.callerId === caller.id);
+        const recommendedAction = routeNextAction(caller, sources, structuredJoin, alreadyBooked);
+        const ragContext = {
+          subQueries: retrieval.subQueries,
+          scoredRecords: retrieval.scoredRecords,
+          structuredJoin,
+          recommendedAction,
+        };
         addMessage(caller, "caller", text);
-        addTrace(workspace, "retrieve-course-context", "READ", sources.length ? "success" : "blocked", sources.length ? `Retrieved ${caller.course}-filtered seed records.` : "No grounded seed record matched; escalation required.");
-        res.write(`data: ${JSON.stringify({ type: "stage", stage: "inferring", detail: sources.length ? `Matched ${sources.length} ${caller.course} record${sources.length === 1 ? "" : "s"} in ${localRetrievalMs.toFixed(1)} ms · generating reply…` : "No grounded course record matched · preparing escalation…", retrievalMs: localRetrievalMs, sourceCount: sources.length })}\n\n`);
+        addTrace(
+          workspace,
+          "retrieve-course-context",
+          "READ",
+          sources.length ? "success" : "blocked",
+          sources.length
+            ? `Hybrid RAG matched ${sources.length} ${caller.course} record${sources.length === 1 ? "" : "s"} (${retrieval.subQueries.join(", ") || "semantic"}) in ${localRetrievalMs.toFixed(1)} ms.`
+            : "No grounded seed record matched; escalation required."
+        );
+        res.write(`data: ${JSON.stringify({ type: "stage", stage: "inferring", detail: sources.length ? `Hybrid RAG matched ${sources.length} ${caller.course} record${sources.length === 1 ? "" : "s"} in ${localRetrievalMs.toFixed(1)} ms · generating reply…` : "No grounded course record matched · preparing escalation…", retrievalMs: localRetrievalMs, sourceCount: sources.length })}\n\n`);
         let streamed = false;
         const result = await generateReply(caller, text, sources, delta => {
           streamed = true;
           res.write(`data: ${JSON.stringify({ type: "delta", text: delta })}\n\n`);
-        }, localRetrievalMs);
+        }, localRetrievalMs, ragContext);
+        const postCheck = result.receipt.rag?.postCheck;
+        if (postCheck) {
+          addTrace(
+            workspace,
+            "post-process-guardrail",
+            "READ",
+            postCheck.passed ? "success" : "blocked",
+            postCheck.passed
+              ? `Verified 4/4 RAG checks (course isolation, currency grounding, PII hygiene, booking policy)${result.receipt.rag?.cacheHit ? " · cache hit" : ""}.`
+              : `Post-processing flagged: ${postCheck.notes.join(" ")}`
+          );
+        }
         res.write(`data: ${JSON.stringify({ type: "stage", stage: "persisting", detail: "Saving conversation, caller memory, and action trace to MySQL…" })}\n\n`);
         caller.status = "connected";
         caller.nextStep = result.receipt.sources.length ? "Confirm the caller's decision or schedule the next step" : "Escalate the unanswered question to admissions";
@@ -264,6 +303,62 @@ export function createDegenRouter(): Router {
         res.write(`data: ${JSON.stringify({ type: "error", error: error instanceof Error ? error.message : "The callback could not be completed." })}\n\n`);
         res.end();
       } else sendJsonError(res, error);
+    }
+  });
+
+  router.post("/rag-inspect", async (req, res) => {
+    try {
+      const hash = sessionHash(req);
+      const body = bodyObject(req);
+      const query = requiredString(body.query, "query", 500);
+      const rawCourse = optionalString(body.course, "course", 16) ?? "NEET";
+      if (rawCourse !== "NEET" && rawCourse !== "JEE") {
+        throw new HttpError(400, "course must be NEET or JEE.");
+      }
+      const course: Course = rawCourse;
+      const result = await exclusive(hash, async () => {
+        const store = await DegenStore.create(hash);
+        const workspace = await store.load();
+        const sampleCaller =
+          workspace.callers.find(c => c.course === course) ?? workspace.callers[0];
+        const extractedPreferences = extractLivePreferences(query);
+        const previewCaller: Caller = {
+          ...sampleCaller,
+          course,
+          preferences: {
+            ...sampleCaller.preferences,
+            ...extractedPreferences,
+          },
+        };
+        const structuredJoin = buildStructuredJoin(
+          workspace,
+          previewCaller,
+          extractedPreferences
+        );
+        const retrieval = retrieveHybridRag(course, query);
+        const alreadyBooked = workspace.bookings.some(
+          b => b.callerId === sampleCaller.id
+        );
+        const recommendedAction = routeNextAction(
+          previewCaller,
+          retrieval.sources,
+          structuredJoin,
+          alreadyBooked
+        );
+        return {
+          course,
+          query,
+          retrievalMs: retrieval.retrievalMs,
+          subQueries: retrieval.subQueries,
+          scoredRecords: retrieval.scoredRecords,
+          sources: retrieval.sources,
+          structuredJoin,
+          recommendedAction,
+        };
+      });
+      res.json(result);
+    } catch (error) {
+      sendJsonError(res, error);
     }
   });
 

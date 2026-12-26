@@ -7,7 +7,7 @@ Verified 26 December 2026 against the active project `/home/ubuntu/degendrive`. 
 | Check | Outcome | Scope |
 |---|---|---|
 | `pnpm check` | Passed | Latest TypeScript source, including responsive navigation. |
-| `pnpm test` | 129 passed; 2 intentionally skipped | The two database/server-context tests run separately below. |
+| `pnpm test` | 133 passed; 2 intentionally skipped | Includes `server/degen/rag.test.ts` (4-step streaming RAG engine); the two database/server-context tests run separately below. |
 | `pnpm build` | Passed | Vite frontend and bundled Express production entry point. |
 | Empty-database migration replay | Passed | Checked-in migrations applied to isolated `webdev_migration_test`, not shared-data test writes. |
 | Isolated snapshot persistence | Passed | MySQL snapshot round-trip through the persistence adapter. |
@@ -20,7 +20,7 @@ The production build emits non-fatal advisories for the platform configuration s
 
 ## Browser behavior exercised
 
-The latest run verified all six 21st.dev tri-agent UI instruments (`agents-odyssey-ascii`, `ascii-voice-orb`, `glyph-mound-voice-input`, `particle-agent`, `agent-plan`, `ai-agent-pipeline`) and their interactive controls (`Glyph`/`Dots` mound toggle, `Plan`/`Trace` tab switcher, `Particle agent` mode chips, and live `4/4 phases complete` long-horizon progress). It completed the guided NEET callback, interruption/resume, explicit internal booking, and a repeat run without duplicate bookings. Budget edits remained after a page reload. Caller memory, knowledge filtering/empty results, activity, evidence and integrations opened through real navigation. Switching to Rahul produced the JEE fee without NEET leakage, and the local receipt kept TTFT null.
+The latest run verified all six 21st.dev tri-agent UI instruments (`agents-odyssey-ascii`, `ascii-voice-orb`, `glyph-mound-voice-input`, `particle-agent`, `agent-plan`, `ai-agent-pipeline`), live 4-step RAG receipt telemetry (`4/4 post-checks` guardrail badge, hybrid score, semantified budget fit, and persisted `rag` fields), and the interactive `/knowledge` Hybrid RAG Retrieval Inspector (`POST /api/degen/rag-inspect` decomposing compound queries, joining live seat/budget state, scoring hybrid retrieval, and routing the Action Layer). It completed the guided NEET callback, interruption/resume, explicit internal booking, and a repeat run without duplicate bookings. Budget edits remained after a page reload. Caller memory, knowledge filtering/empty results, activity, evidence and integrations opened through real navigation. Switching to Rahul produced the JEE fee without NEET leakage, and the local receipt kept TTFT null.
 
 Navigation has stable accessible names independent of the queue badge, selected-page semantics and collapsed-label tooltips. The evidence page recognized recorded recovery. At a 390-pixel viewport, the closed sidebar was fully outside the workspace, hidden from accessibility tools and inert. The menu opened, closed with Escape, reopened and navigated successfully. The page had no horizontal overflow.
 
@@ -28,7 +28,7 @@ Desktop standby, desktop booked, and mobile screenshots were captured and visual
 
 ## Backend regressions covered
 
-The persistent tests cover canonical callers `priya`, `rahul`, `sneha`; exact allowed slots `Thu 4:00 PM`, `Sat 4:00 PM`; empty initial history; course separation; fee, batch, refund and address grounding; unknown-topic escalation; connected-state guards; explicit booking confirmation; idempotency and capacity; persisted blocked traces; preference clearing; interruption/resume; and SSE/timing parsing.
+The persistent tests cover canonical callers `priya`, `rahul`, `sneha`; exact allowed slots `Thu 4:00 PM`, `Sat 4:00 PM`; empty initial history; course separation; fee, batch, refund and address grounding; unknown-topic escalation; connected-state guards; explicit booking confirmation; idempotency and capacity; persisted blocked traces; preference clearing; interruption/resume; SSE/timing parsing; and the 4-step streaming RAG engine (`server/degen/rag.test.ts`: live preference/budget semantification, compound query decomposition, course-filtered hybrid retrieval, scoped LRU cache, Action Layer routing, and 4-point post-processing guardrails).
 
 Callback `lastContact` represents the callback start, not every message. Moss uses the official Responses stream, a 15-second timeout, server-only keys and `MOSS_INDEX` with default `institute` (legacy `MOSS_INDEXES` accepted). Local retrieval is measured around the knowledge lookup. Local TTFT remains null.
 

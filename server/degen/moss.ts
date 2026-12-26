@@ -1,5 +1,16 @@
-import type { Caller, KnowledgeRecord, Receipt } from "@shared/degen";
+import type {
+  Caller,
+  KnowledgeRecord,
+  RagTelemetry,
+  Receipt,
+} from "@shared/degen";
 import { localReply } from "./domain";
+import {
+  buildCacheKey,
+  getRagCache,
+  postProcessReply,
+  setRagCache,
+} from "./rag";
 
 const MOSS_URL = "https://inference.moss.dev/v1/responses";
 const MODEL = "moss/fastlane-1";
@@ -42,7 +53,13 @@ export function parseMossSseFrame(frame: string): MossEvent | null {
   }
 }
 
-async function streamMoss(caller: Caller, input: string, sources: KnowledgeRecord[], onDelta: DeltaSink): Promise<ReplyResult> {
+async function streamMoss(
+  caller: Caller,
+  input: string,
+  sources: KnowledgeRecord[],
+  onDelta: DeltaSink,
+  ragContext?: Omit<RagTelemetry, "postCheck" | "cacheHit">
+): Promise<ReplyResult> {
   const projectId = process.env.MOSS_PROJECT_ID;
   const projectKey = process.env.MOSS_PROJECT_KEY;
   if (!projectId || !projectKey) throw new Error("Moss credentials are not configured.");
@@ -60,7 +77,15 @@ async function streamMoss(caller: Caller, input: string, sources: KnowledgeRecor
       model: MODEL,
       stream: true,
       instructions: "You are a careful admissions callback agent. Answer only from the supplied course-filtered context and caller memory. If the context does not answer the question, say that admissions must verify it; never invent fees, availability, bookings, or external delivery.",
-      input: JSON.stringify({ caller: { name: caller.name, course: caller.course, preferences: caller.preferences }, memory: caller.messages.slice(-8), context: sources, question: input }),
+      input: JSON.stringify({
+        caller: { name: caller.name, course: caller.course, preferences: caller.preferences },
+        structuredJoin: ragContext?.structuredJoin,
+        subQueries: ragContext?.subQueries,
+        recommendedAction: ragContext?.recommendedAction,
+        memory: caller.messages.slice(-8),
+        context: sources,
+        question: input,
+      }),
     }),
   });
   if (!response.ok || !response.body) throw new Error(`Moss returned HTTP ${response.status}.`);
@@ -105,23 +130,51 @@ async function streamMoss(caller: Caller, input: string, sources: KnowledgeRecor
 
   if (providerError) throw new Error(providerError);
   if (!text) throw new Error("Moss returned no text.");
+  const checked = postProcessReply(caller, text, sources);
   return {
-    text,
-    receipt: { mode: "moss", ttftMs, retrievalMs, processingMs: Math.max(0, performance.now() - dispatchAt - (retrievalMs ?? 0)), intent: "grounded-response", sources },
+    text: checked.text,
+    receipt: {
+      mode: "moss",
+      ttftMs,
+      retrievalMs,
+      processingMs: Math.max(0, performance.now() - dispatchAt - (retrievalMs ?? 0)),
+      intent: "grounded-response",
+      sources,
+      ...(ragContext
+        ? {
+            rag: {
+              ...ragContext,
+              cacheHit: false,
+              postCheck: checked.postCheck,
+            },
+          }
+        : {}),
+    },
   };
 }
 
-export async function generateReply(caller: Caller, input: string, sources: KnowledgeRecord[], onDelta: DeltaSink, localRetrievalMs: number | null = null): Promise<ReplyResult> {
+export async function generateReply(
+  caller: Caller,
+  input: string,
+  sources: KnowledgeRecord[],
+  onDelta: DeltaSink,
+  localRetrievalMs: number | null = null,
+  ragContext?: Omit<RagTelemetry, "postCheck" | "cacheHit">
+): Promise<ReplyResult> {
   const localStarted = performance.now();
   const resumed = caller.messages.length > 0 && (caller.status === "interrupted" || caller.nextStep.toLowerCase().includes("resume"));
   if (mossConfigured() && sources.length > 0) {
     try {
-      return await streamMoss(caller, input, sources, onDelta);
+      return await streamMoss(caller, input, sources, onDelta, ragContext);
     } catch (error) {
-      const fallbackText = localReply(caller, input, sources, resumed);
-      onDelta(fallbackText);
+      const checked = postProcessReply(
+        caller,
+        localReply(caller, input, sources, resumed),
+        sources
+      );
+      onDelta(checked.text);
       return {
-        text: fallbackText,
+        text: checked.text,
         receipt: {
           mode: "fallback",
           ttftMs: null,
@@ -129,16 +182,41 @@ export async function generateReply(caller: Caller, input: string, sources: Know
           processingMs: performance.now() - localStarted,
           intent: "local-fallback",
           sources,
+          ...(ragContext
+            ? {
+                rag: {
+                  ...ragContext,
+                  cacheHit: false,
+                  postCheck: checked.postCheck,
+                },
+              }
+            : {}),
           error: `Moss unavailable; deterministic local fallback used (${safeProviderError(error)}).`,
         },
       };
     }
   }
 
-  const text = localReply(caller, input, sources, resumed);
-  onDelta(text);
+  const wantsBookAction = /book|reserve|confirm|hold/i.test(input);
+  const cacheKey =
+    ragContext && sources.length > 0
+      ? buildCacheKey(
+          caller.course,
+          ragContext.subQueries,
+          sources.map(s => s.id),
+          caller.preferences,
+          resumed,
+          wantsBookAction
+        )
+      : null;
+  const cached = cacheKey ? getRagCache(cacheKey) : undefined;
+  const rawText = cached ?? localReply(caller, input, sources, resumed);
+  if (cacheKey && !cached) setRagCache(cacheKey, rawText);
+
+  const checked = postProcessReply(caller, rawText, sources);
+  onDelta(checked.text);
   return {
-    text,
+    text: checked.text,
     receipt: {
       mode: "local",
       ttftMs: null,
@@ -146,6 +224,15 @@ export async function generateReply(caller: Caller, input: string, sources: Know
       processingMs: performance.now() - localStarted,
       intent: sources.length ? "grounded-response" : "escalation",
       sources,
+      ...(ragContext
+        ? {
+            rag: {
+              ...ragContext,
+              cacheHit: Boolean(cached),
+              postCheck: checked.postCheck,
+            },
+          }
+        : {}),
     },
   };
 }

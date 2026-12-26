@@ -259,7 +259,7 @@ export function AiAgentPipeline({
                 {retrievalLive
                   ? `Scanning ${caller?.course ?? "course"} records…`
                   : latestReceipt
-                    ? `${latestReceipt.mode === "moss" ? "X-Moss-Retrieve-Ms" : "Local lookup"}: ${ms(latestReceipt.retrievalMs)} ms · ${latestReceipt.sources.length} src`
+                    ? `${latestReceipt.mode === "moss" ? "X-Moss-Retrieve-Ms" : "Hybrid RAG"}: ${ms(latestReceipt.retrievalMs)} ms · ${latestReceipt.sources.length} src${latestReceipt.rag?.scoredRecords[0] ? ` (${latestReceipt.rag.scoredRecords[0].hybridScore.toFixed(2)})` : ""}${latestReceipt.rag?.cacheHit ? " · cache" : ""}`
                     : `${state.knowledge.length} synthetic records ready`}
               </small>
             </motion.div>
@@ -363,11 +363,13 @@ export function AiAgentPipeline({
               >
                 <ShieldCheck size={12} color="var(--cyan)" />
                 <div>
-                  <b>Capacity Policy Gate</b>
+                  <b>Policy &amp; Post-Check</b>
                   <span>
                     {blockedCount > 0
                       ? `${blockedCount} conflict blocked`
-                      : `${state.slots.length} allowed slots`}
+                      : latestReceipt?.rag?.postCheck.passed
+                        ? `4/4 RAG checks · ${state.slots.length} slots`
+                        : `${state.slots.length} allowed slots`}
                   </span>
                 </div>
               </div>

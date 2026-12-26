@@ -119,10 +119,33 @@ export function Transcript({
                 {ms(receipt.retrievalMs)} ms
               </Badge>
               <Badge>{receipt.intent}</Badge>
+              {receipt.rag?.postCheck && (
+                <Badge tone={receipt.rag.postCheck.passed ? "lime" : "coral"}>
+                  <ShieldCheck size={10} />
+                  {receipt.rag.postCheck.passed
+                    ? "4/4 post-checks"
+                    : "Guardrail flagged"}
+                </Badge>
+              )}
+              {receipt.rag && receipt.rag.scoredRecords.length > 0 && (
+                <Badge tone="violet">
+                  RAG {receipt.rag.scoredRecords[0].hybridScore.toFixed(2)}
+                  {receipt.rag.subQueries.length > 1
+                    ? ` · ${receipt.rag.subQueries.length} sub-queries`
+                    : ""}
+                </Badge>
+              )}
+              {receipt.rag?.cacheHit && <Badge tone="cyan">Cache hit</Badge>}
               {receipt.mode === "fallback" && (
                 <Badge tone="coral">Moss failed · local fallback</Badge>
               )}
             </div>
+            {receipt.rag?.structuredJoin.budgetFit && (
+              <div className="rag-budget-note">
+                <BrainCircuit size={11} color="var(--violet)" />
+                <span>{receipt.rag.structuredJoin.budgetFit}</span>
+              </div>
+            )}
             {receipt.sources.length > 0 && (
               <div className="message-source">
                 <FileText size={11} />

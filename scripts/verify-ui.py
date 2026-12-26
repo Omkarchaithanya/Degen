@@ -36,6 +36,7 @@ with sync_playwright() as p:
     page.get_by_text('Complete · Voice-ready, remembered and recovered. Explore the saved trace.', exact=True).wait_for(timeout=45000)
     page.get_by_text('Demo booked · Thu 4:00 PM', exact=True).wait_for()
     page.get_by_text('4/4 phases complete', exact=True).wait_for()
+    page.get_by_text('4/4 post-checks').first.wait_for()
     page.get_by_role('button', name='Dots', exact=True).click()
     page.get_by_role('button', name='Glyph', exact=True).click()
     page.screenshot(path=str(output / 'workspace-booked.png'), full_page=True)
@@ -51,6 +52,8 @@ with sync_playwright() as p:
     assert first['runtime']['persistence'] == 'database'
     priya = next(c for c in first['callers'] if c['id'] == 'priya')
     assert len(priya['messages']) >= 4
+    priya_receipts = [m['receipt'] for m in priya['messages'] if m.get('receipt')]
+    assert any(r.get('rag', {}).get('postCheck', {}).get('passed') is True for r in priya_receipts), 'Expected verified 4-step RAG telemetry on receipt.'
     page.get_by_role('button', name='Interrupt', exact=True).click()
     page.get_by_text('Interrupted · saved', exact=True).wait_for()
     page.get_by_role('button', name='Resume with saved memory', exact=True).click()
@@ -73,6 +76,11 @@ with sync_playwright() as p:
 
     page.get_by_role('link', name='Knowledge base', exact=True).click()
     page.get_by_role('heading', name='One source of truth.').wait_for()
+    page.get_by_test_id('rag-inspector').wait_for(state='visible')
+    page.get_by_role('button', name='Inspect RAG', exact=True).click()
+    page.get_by_text('STEP 1 · STRUCTURED JOIN & BUDGET FIT', exact=True).wait_for(timeout=15000)
+    page.get_by_text('STEP 3–4 · ACTION LAYER ROUTER & POLICY GUARD', exact=True).wait_for()
+    page.screenshot(path=str(output / 'knowledge-rag-desktop.png'), full_page=True)
     page.get_by_role('button', name='JEE admissions', exact=True).click()
     assert page.locator('.knowledge-item').count() > 0
     page.get_by_label('Search knowledge base').fill('not-a-real-record')

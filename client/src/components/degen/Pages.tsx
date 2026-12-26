@@ -20,7 +20,14 @@ import {
   Workflow,
   Zap,
 } from "lucide-react";
-import type { Caller, KnowledgeRecord, StateResponse } from "@shared/degen";
+import type {
+  Caller,
+  Course,
+  KnowledgeRecord,
+  RagScoredRecord,
+  RagTelemetry,
+  StateResponse,
+} from "@shared/degen";
 import { Link } from "wouter";
 import { api, downloadJson, ms, shortTime } from "@/lib/degen";
 import {
@@ -161,6 +168,50 @@ export function Knowledge({
 }) {
   const [course, setCourse] = useState("all");
   const [query, setQuery] = useState("");
+  const [ragCourse, setRagCourse] = useState<Course>("NEET");
+  const [ragQuery, setRagQuery] = useState(
+    "My budget is ₹60,000 — what is the fee, evening batch timing, and refund policy?"
+  );
+  const [ragBusy, setRagBusy] = useState(false);
+  const [ragResult, setRagResult] = useState<{
+    course: Course;
+    query: string;
+    retrievalMs: number;
+    subQueries: string[];
+    scoredRecords: RagScoredRecord[];
+    sources: KnowledgeRecord[];
+    structuredJoin: RagTelemetry["structuredJoin"];
+    recommendedAction: string;
+  } | null>(null);
+
+  async function inspectRag(nextCourse = ragCourse, nextQuery = ragQuery) {
+    if (!nextQuery.trim()) return;
+    setRagBusy(true);
+    try {
+      const data = await api<{
+        course: Course;
+        query: string;
+        retrievalMs: number;
+        subQueries: string[];
+        scoredRecords: RagScoredRecord[];
+        sources: KnowledgeRecord[];
+        structuredJoin: RagTelemetry["structuredJoin"];
+        recommendedAction: string;
+      }>("rag-inspect", {
+        course: nextCourse,
+        query: nextQuery.trim(),
+      });
+      setRagResult(data);
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not run Hybrid RAG inspection."
+      );
+    } finally {
+      setRagBusy(false);
+    }
+  }
   const visible = state.knowledge.filter(
     record =>
       (course === "all" ||
@@ -176,6 +227,100 @@ export function Knowledge({
         eyebrow="Grounded, never guessed"
         title="One source of truth."
       />
+      <Panel className="rag-sandbox" data-testid="rag-inspector">
+        <div className="rag-sandbox-head">
+          <div>
+            <div className="eyebrow" style={{ marginBottom: 4 }}>
+              4-STEP STREAMING RAG INSPECTOR · CONFLUENT + MOSS
+            </div>
+            <h2>Hybrid Retrieval, Query Decomposition &amp; Live Budget Join</h2>
+          </div>
+          <Badge tone="violet">
+            <BrainCircuit size={11} />
+            READ-ONLY SANDBOX
+          </Badge>
+        </div>
+        <form
+          className="rag-sandbox-form"
+          onSubmit={event => {
+            event.preventDefault();
+            void inspectRag();
+          }}
+        >
+          <div className="rag-course-switch" role="group" aria-label="RAG course filter">
+            {(["NEET", "JEE"] as Course[]).map(option => (
+              <button
+                key={option}
+                type="button"
+                className={ragCourse === option ? "active" : ""}
+                onClick={() => setRagCourse(option)}
+              >
+                {option}
+              </button>
+            ))}
+          </div>
+          <input
+            value={ragQuery}
+            onChange={event => setRagQuery(event.target.value)}
+            placeholder="Ask a compound admissions question with budget or timing…"
+            aria-label="Hybrid RAG test query"
+          />
+          <button className="btn btn-primary" type="submit" disabled={ragBusy}>
+            <Zap size={13} />
+            {ragBusy ? "Scoring…" : "Inspect RAG"}
+          </button>
+        </form>
+        {ragResult && (
+          <div className="rag-sandbox-grid">
+            <div className="rag-step-box">
+              <span>STEP 1 · STRUCTURED JOIN &amp; BUDGET FIT</span>
+              <b>{ragResult.structuredJoin.seatCapacity}</b>
+              <p>
+                {ragResult.structuredJoin.budgetFit ??
+                  "No explicit budget detected in query or saved caller memory."}
+              </p>
+            </div>
+            <div className="rag-step-box">
+              <span>STEP 2 · DECOMPOSED SUB-QUERIES ({ragResult.retrievalMs.toFixed(1)} ms)</span>
+              <div className="tag-row" style={{ marginTop: 6 }}>
+                {(ragResult.subQueries.length
+                  ? ragResult.subQueries
+                  : ["semantic-fallback"]
+                ).map(sub => (
+                  <Badge key={sub} tone="cyan">
+                    {sub}
+                  </Badge>
+                ))}
+              </div>
+              <div className="rag-score-list">
+                {ragResult.scoredRecords.length ? (
+                  ragResult.scoredRecords.map(score => (
+                    <div className="rag-score-row" key={score.id}>
+                      <b>{score.title}</b>
+                      <small>
+                        hybrid {score.hybridScore.toFixed(2)} · lex{" "}
+                        {score.lexicalScore.toFixed(2)} · sem{" "}
+                        {score.semanticScore.toFixed(2)}
+                      </small>
+                    </div>
+                  ))
+                ) : (
+                  <p>No grounded course record matched; escalation triggered.</p>
+                )}
+              </div>
+            </div>
+            <div className="rag-step-box">
+              <span>STEP 3–4 · ACTION LAYER ROUTER &amp; POLICY GUARD</span>
+              <b>{ragResult.recommendedAction}</b>
+              <p>
+                Hard course pre-filter: {ragResult.course} + shared policy only.
+                Post-processing enforces currency grounding, PII hygiene, and
+                explicit booking confirmation.
+              </p>
+            </div>
+          </div>
+        )}
+      </Panel>
       <div className="page-toolbar">
         <label className="queue-search">
           <Search size={14} />

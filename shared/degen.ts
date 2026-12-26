@@ -9,6 +9,37 @@ export interface KnowledgeRecord {
   source: string;
   tags: string[];
 }
+export interface RagScoredRecord {
+  id: string;
+  title: string;
+  source: string;
+  course: Course | "all";
+  hybridScore: number;
+  lexicalScore: number;
+  semanticScore: number;
+  matchedTerms: string[];
+}
+export interface RagPostCheck {
+  courseIsolated: boolean;
+  numbersVerified: boolean;
+  piiSafe: boolean;
+  policyCompliant: boolean;
+  passed: boolean;
+  notes: string[];
+}
+export interface RagTelemetry {
+  subQueries: string[];
+  scoredRecords: RagScoredRecord[];
+  cacheHit: boolean;
+  structuredJoin: {
+    course: Course;
+    seatCapacity: string;
+    budgetFit: string | null;
+    extractedPreferences: Partial<Caller["preferences"]>;
+  };
+  recommendedAction: string;
+  postCheck: RagPostCheck;
+}
 export interface Receipt {
   mode: AgentMode;
   ttftMs: number | null;
@@ -16,6 +47,7 @@ export interface Receipt {
   processingMs: number;
   intent: string;
   sources: KnowledgeRecord[];
+  rag?: RagTelemetry;
   error?: string;
 }
 export interface Message {
