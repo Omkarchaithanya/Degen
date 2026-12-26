@@ -264,7 +264,7 @@ export default function Workspace({
             ? agent.live.detail
             : caller
               ? `Tracking ${caller.name.split(" ")[0]} · ${caller.course} memory active`
-              : "Standby · move cursor or start callback";
+              : "Standby · cursor tracking";
 
   const sampleVoicePhrase =
     caller?.course === "JEE"

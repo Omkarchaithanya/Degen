@@ -2675,6 +2675,38 @@ button {
   box-shadow: inset 0 0 28px rgba(0, 0, 0, 0.45);
 }
 
+.particle-corner {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  pointer-events: none;
+  opacity: 0.52;
+}
+.particle-corner.tl {
+  top: 5px;
+  left: 5px;
+  border-top: 1.5px solid var(--lime);
+  border-left: 1.5px solid var(--lime);
+}
+.particle-corner.tr {
+  top: 5px;
+  right: 5px;
+  border-top: 1.5px solid var(--cyan);
+  border-right: 1.5px solid var(--cyan);
+}
+.particle-corner.bl {
+  bottom: 5px;
+  left: 5px;
+  border-bottom: 1.5px solid var(--cyan);
+  border-left: 1.5px solid var(--cyan);
+}
+.particle-corner.br {
+  bottom: 5px;
+  right: 5px;
+  border-bottom: 1.5px solid var(--lime);
+  border-right: 1.5px solid var(--lime);
+}
+
 .particle-hud-top {
   position: absolute;
   top: 8px;
