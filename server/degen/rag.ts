@@ -7,7 +7,7 @@ import type {
   RagTelemetry,
   Workspace,
 } from "@shared/degen";
-import { DEGEN_KNOWLEDGE, DEGEN_SLOTS } from "./domain";
+import { DEGEN_KNOWLEDGE, DEGEN_SLOTS, workspaceKnowledge } from "./domain";
 
 /**
  * 4-Step Real-Time Streaming RAG Engine for Degen Drive
@@ -160,6 +160,36 @@ const RECORD_TOKENS = new Map<string, Set<string>>(
 );
 
 /**
+ * Dynamic corpus indexes: user-added records are indexed on the fly and
+ * cached by a cheap content fingerprint, so retrieval always reflects the
+ * workspace's current knowledge (seed + user records) without a rebuild.
+ */
+const dynamicIndexCache = new Map<string, { grams: Map<string, number>; tokens: Set<string> }>();
+
+function dynamicIndexFor(record: KnowledgeRecord): { grams: Map<string, number>; tokens: Set<string> } {
+  const key = `${record.id}:${record.title}:${record.text}:${record.tags.join(",")}`;
+  const hit = dynamicIndexCache.get(key);
+  if (hit) return hit;
+  const entry = {
+    grams: trigramVector(`${record.title} ${record.tags.join(" ")} ${record.text}`),
+    tokens: new Set(tokenize(`${record.title} ${record.tags.join(" ")} ${record.text}`)),
+  };
+  dynamicIndexCache.set(key, entry);
+  if (dynamicIndexCache.size > 512) {
+    const oldest = dynamicIndexCache.keys().next().value;
+    if (oldest) dynamicIndexCache.delete(oldest);
+  }
+  return entry;
+}
+
+function recordIndex(record: KnowledgeRecord): { grams: Map<string, number>; tokens: Set<string> } {
+  const seedGrams = RECORD_TRIGRAMS.get(record.id);
+  const seedTokens = RECORD_TOKENS.get(record.id);
+  if (seedGrams && seedTokens) return { grams: seedGrams, tokens: seedTokens };
+  return dynamicIndexFor(record);
+}
+
+/**
  * Step 1: Data Augmentation — extract explicit preferences mentioned in live caller speech
  * without overwriting preferences the caller did not mention.
  */
@@ -210,29 +240,38 @@ export function buildStructuredJoin(
   extractedPreferences: Partial<Caller["preferences"]>
 ): RagTelemetry["structuredJoin"] {
   const neetHeld = workspace.bookings.some(booking => booking.course === "NEET");
+  const slots = (workspace.slots ?? []).map(s => s.trim()).filter(Boolean);
+  const slotLabel = (slots.length ? slots : [...DEGEN_SLOTS]).join(" / ");
   const seatCapacity =
     caller.course === "NEET"
       ? neetHeld
         ? "0/1 synthetic NEET demo seat open (held in workspace)"
-        : `1/1 synthetic NEET demo seat open (${DEGEN_SLOTS.join(" / ")})`
-      : `Open (${DEGEN_SLOTS.join(" / ")})`;
+        : `1/1 synthetic NEET demo seat open (${slotLabel})`
+      : `Open (${slotLabel})`;
 
   const numericBudget = parseBudgetNumber(caller.preferences.budget);
   let budgetFit: string | null = null;
   if (numericBudget !== null) {
-    if (caller.course === "NEET") {
-      if (numericBudget >= 85_000) {
-        budgetFit = `Budget ₹${numericBudget.toLocaleString("en-IN")} covers full NEET fee (₹85,000)`;
-      } else if (numericBudget >= 55_000) {
-        budgetFit = `Budget ₹${numericBudget.toLocaleString("en-IN")} fits NEET scholarship range (₹55,000–₹75,000)`;
+    // Derive fee/scholarship figures from the workspace corpus (seed or
+    // user-added) instead of duplicating literals that can drift.
+    const corpus = workspaceKnowledge(workspace);
+    const feeRecord = corpus.find(r => r.course === caller.course && r.tags.includes("fee"));
+    const feeText = feeRecord?.text ?? "";
+    const feeAmounts = (feeText.match(/\d[\d,]*/g) ?? []).map(n => Number(n.replace(/,/g, ""))).filter(Number.isFinite);
+    const fmt = (n: number) => `₹${n.toLocaleString("en-IN")}`;
+    if (feeAmounts.length) {
+      const fee = Math.max(...feeAmounts);
+      const scholarshipFloor = feeAmounts.length > 1 ? Math.min(...feeAmounts) : null;
+      const budgetLabel = fmt(numericBudget);
+      if (numericBudget >= fee) {
+        budgetFit = `Budget ${budgetLabel} covers full ${caller.course} fee (${fmt(fee)})`;
+      } else if (scholarshipFloor !== null && numericBudget >= scholarshipFloor) {
+        const scholarshipCeil = Math.max(...feeAmounts.filter(n => n < fee), scholarshipFloor);
+        budgetFit = `Budget ${budgetLabel} fits ${caller.course} scholarship range (${fmt(scholarshipFloor)}–${fmt(scholarshipCeil)})`;
+      } else if (scholarshipFloor !== null) {
+        budgetFit = `Budget ${budgetLabel} is below ${caller.course} scholarship floor (${fmt(scholarshipFloor)}); admissions review needed`;
       } else {
-        budgetFit = `Budget ₹${numericBudget.toLocaleString("en-IN")} is below NEET scholarship floor (₹55,000); admissions review needed`;
-      }
-    } else {
-      if (numericBudget >= 78_000) {
-        budgetFit = `Budget ₹${numericBudget.toLocaleString("en-IN")} covers JEE fee (₹78,000)`;
-      } else {
-        budgetFit = `Budget ₹${numericBudget.toLocaleString("en-IN")} is below JEE fee (₹78,000); admissions verification needed`;
+        budgetFit = `Budget ${budgetLabel} is below ${caller.course} fee (${fmt(fee)}); admissions verification needed`;
       }
     }
   }
@@ -278,14 +317,18 @@ const SUBQUERY_TARGET_TAGS: Record<string, { tag?: string; id?: string }> = {
   institute_address: { id: "institute-address" },
 };
 
-export function retrieveHybridRag(course: Course, text: string): HybridRetrievalResult {
+export function retrieveHybridRag(
+  course: Course,
+  text: string,
+  corpus: KnowledgeRecord[] = DEGEN_KNOWLEDGE
+): HybridRetrievalResult {
   const started = performance.now();
   const subQueries = decomposeCompoundQuery(text);
   const queryTokens = tokenize(text);
   const queryGrams = trigramVector(text);
 
   // Hard metadata pre-filter: zero NEET/JEE cross-contamination
-  const eligible = DEGEN_KNOWLEDGE.filter(
+  const eligible = corpus.filter(
     record => record.course === course || record.course === "all"
   );
 
@@ -302,16 +345,21 @@ export function retrieveHybridRag(course: Course, text: string): HybridRetrieval
     }
   }
 
+  // User-added records have no fixed sub-query tag: surface any strong
+  // lexical/semantic match so custom knowledge is actually retrievable.
+  const seedIds = new Set(DEGEN_KNOWLEDGE.map(r => r.id));
+
   const scoredRecords: RagScoredRecord[] = eligible
     .map(record => {
-      const recTokens = RECORD_TOKENS.get(record.id) ?? new Set<string>();
+      const index = recordIndex(record);
+      const recTokens = index.tokens;
       const matchedTerms = queryTokens.filter(tok => recTokens.has(tok));
       const lexicalScore = queryTokens.length
         ? Math.min(1, matchedTerms.length / Math.max(1, Math.min(queryTokens.length, 4)))
         : 0;
       const semanticScore = cosineSimilarity(
         queryGrams,
-        RECORD_TRIGRAMS.get(record.id) ?? new Map()
+        index.grams
       );
       const intentBoost = subQueryMatchIds.has(record.id) ? 0.45 : 0;
       const hybridScore = Number(
@@ -333,6 +381,14 @@ export function retrieveHybridRag(course: Course, text: string): HybridRetrieval
   // Preserve strict grounding discipline: return records matched by decomposed sub-queries,
   // or a high-confidence semantic fallback only when phrasing has a minor typo (e.g. "scholarshp")
   const selectedIds = new Set<string>(subQueryMatchIds);
+  for (const scored of scoredRecords) {
+    if (
+      !seedIds.has(scored.id) &&
+      (scored.hybridScore >= 0.45 || (scored.semanticScore >= 0.34 && scored.matchedTerms.length >= 1))
+    ) {
+      selectedIds.add(scored.id);
+    }
+  }
   if (selectedIds.size === 0) {
     const top = scoredRecords[0];
     if (top && top.semanticScore >= 0.34 && top.matchedTerms.length >= 1) {
@@ -374,7 +430,7 @@ export function routeNextAction(
     sources.some(s => s.id === "demo-slots") &&
     !structuredJoin.seatCapacity.startsWith("0/")
   ) {
-    return `Await explicit user confirmation for ${DEGEN_SLOTS[0]} or ${DEGEN_SLOTS[1]} via /api/degen/book`;
+    return `Await explicit user confirmation for a demo slot via /api/degen/book`;
   }
   if (
     caller.course === "NEET" &&
@@ -410,10 +466,25 @@ export function postProcessReply(
 
   // 2. Course Isolation Cross-Contamination Check
   const lower = sanitized.toLowerCase();
-  const leakedForeignCourse =
-    caller.course === "NEET"
-      ? /78,000|6:00\s*am\s*to\s*9:00\s*am|\bjee\b/.test(lower)
-      : /85,000|55,000|4:00\s*pm\s*to\s*8:00\s*pm|\bneet\b/.test(lower);
+  // Derive foreign-course markers from the seed corpus itself so this
+  // guardrail stays correct if sample fees/timings change, instead of
+  // hard-coding figures that silently drift from the records.
+  const foreign = DEGEN_KNOWLEDGE.filter(r => r.course !== caller.course && r.course !== "all");
+  const own = DEGEN_KNOWLEDGE.filter(r => r.course === caller.course || r.course === "all");
+  const ownNumbers = new Set(
+    own.flatMap(r => (r.text.match(/\d[\d,]*/g) ?? []).map(n => n.replace(/,/g, "")))
+  );
+  const foreignTerms = foreign.flatMap(r => {
+    // Only figures distinctive to the foreign course count as a leak;
+    // numbers shared with the caller's own corpus (e.g. "2" in a fee
+    // sentence) must not flag a clean grounded reply.
+    const nums = (r.text.match(/\d[\d,]*/g) ?? []).filter(n => !ownNumbers.has(n.replace(/,/g, "")));
+    const times = r.text.match(/\d{1,2}:\d{2}\s*(?:AM|PM)\s*(?:to|–|-)\s*\d{1,2}:\d{2}\s*(?:AM|PM)/gi) ?? [];
+    return [...nums, ...times.map(x => x.replace(/\s+/g, " "))];
+  });
+  const leakedForeignCourse = foreignTerms.some(term =>
+    lower.includes(term.toLowerCase())
+  );
   const courseIsolated = !leakedForeignCourse;
   if (!courseIsolated) {
     notes.push(`Cross-course reference detected for ${caller.course} caller.`);

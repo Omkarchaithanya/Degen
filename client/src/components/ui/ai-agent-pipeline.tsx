@@ -149,9 +149,13 @@ export function AiAgentPipeline({
           <span className="pill cyan">
             {latestReceipt?.mode === "moss"
               ? "MOSS FASTLANE-1"
-              : latestReceipt?.mode === "fallback"
-                ? "MOSS FALLBACK · LOCAL"
-                : "DETERMINISTIC LOCAL"}
+              : latestReceipt?.mode === "llm"
+                ? `LIVE LLM · ${(latestReceipt.brain ?? "MODEL").toUpperCase()}`
+                : latestReceipt?.mode === "local"
+                  ? "LOCAL FALLBACK · MODEL UNAVAILABLE"
+                  : state.runtime?.brain
+                    ? state.runtime.brain.toUpperCase()
+                    : "STANDBY"}
           </span>
           <span className="pill">
             {state.trace.length} trace step{state.trace.length === 1 ? "" : "s"}
@@ -310,7 +314,11 @@ export function AiAgentPipeline({
               <b>
                 {latestReceipt?.mode === "moss"
                   ? "moss/fastlane-1"
-                  : "Local Rules Engine"}
+                  : latestReceipt?.mode === "llm"
+                    ? (latestReceipt.brain ?? "Live LLM")
+                    : latestReceipt?.mode === "local"
+                      ? "Local fallback (model unavailable)"
+                      : (state.runtime?.brain ?? "Standby")}
               </b>
               <small>
                 {inferenceLive
@@ -319,9 +327,11 @@ export function AiAgentPipeline({
                     : "Streaming SSE response…"
                   : latestReceipt?.mode === "moss"
                     ? `TTFT ${ms(latestReceipt.ttftMs)} ms · ${latestReceipt.intent}`
-                    : latestReceipt
-                      ? `TTFT — (local) · ${ms(latestReceipt.processingMs)} ms`
-                      : "Streaming SSE · keys server-only"}
+                    : latestReceipt?.mode === "llm"
+                      ? `Full turn ${ms(latestReceipt.processingMs)} ms · no token TTFT (non-streaming model) · ${latestReceipt.intent}`
+                      : latestReceipt
+                        ? `TTFT — (local fallback) · ${ms(latestReceipt.processingMs)} ms`
+                        : "Streaming SSE · keys server-only"}
               </small>
             </motion.div>
 
@@ -407,9 +417,11 @@ export function AiAgentPipeline({
               <b>
                 {liveMoss.length
                   ? `${ms(liveMoss[liveMoss.length - 1].ttftMs)} ms TTFT`
-                  : latestReceipt
-                    ? `${ms(latestReceipt.retrievalMs)} ms lookup`
-                    : "Awaiting turn"}
+                  : latestReceipt?.mode === "llm"
+                    ? `${ms(latestReceipt.processingMs)} ms full turn`
+                    : latestReceipt
+                      ? `${ms(latestReceipt.retrievalMs)} ms lookup`
+                      : "Awaiting turn"}
               </b>
             </div>
             <div>

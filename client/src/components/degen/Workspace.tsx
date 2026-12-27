@@ -111,11 +111,18 @@ export function Transcript({
                   <Zap size={10} />
                   TTFT {ms(receipt.ttftMs)} ms
                 </Badge>
+              ) : receipt.mode === "llm" ? (
+                <Badge tone="lime">
+                  <Zap size={10} />
+                  Live LLM · {ms(receipt.processingMs)} ms
+                </Badge>
               ) : (
-                <Badge>Local rules · {ms(receipt.processingMs)} ms</Badge>
+                <Badge tone="coral">
+                  Local fallback · {ms(receipt.processingMs)} ms
+                </Badge>
               )}
               <Badge tone="cyan">
-                {receipt.mode === "moss" ? "Moss retrieval" : "Local lookup"}{" "}
+                {receipt.mode === "moss" ? "Moss retrieval" : "Hybrid RAG"}{" "}
                 {ms(receipt.retrievalMs)} ms
               </Badge>
               <Badge>{receipt.intent}</Badge>
@@ -136,10 +143,19 @@ export function Transcript({
                 </Badge>
               )}
               {receipt.rag?.cacheHit && <Badge tone="cyan">Cache hit</Badge>}
-              {receipt.mode === "fallback" && (
-                <Badge tone="coral">Moss failed · local fallback</Badge>
+              {receipt.mode === "local" && (
+                <Badge tone="coral">Model unavailable · local fallback</Badge>
               )}
             </div>
+            {receipt.plan && receipt.plan.length > 0 && (
+              <div className="rag-budget-note">
+                <Workflow size={11} color="var(--cyan)" />
+                <span>
+                  {receipt.brain ? `${receipt.brain} plan: ` : "Agent plan: "}
+                  {receipt.plan.map(step => step.tool).join(" → ")}
+                </span>
+              </div>
+            )}
             {receipt.rag?.structuredJoin.budgetFit && (
               <div className="rag-budget-note">
                 <BrainCircuit size={11} color="var(--violet)" />
@@ -186,6 +202,9 @@ export default function Workspace({
   const [agentPreview, setAgentPreview] = useState<"live" | ParticleAgentMode>(
     "live"
   );
+  const [newCallerName, setNewCallerName] = useState("");
+  const [newCallerCourse, setNewCallerCourse] = useState<"NEET" | "JEE">("NEET");
+  const [newCallerContext, setNewCallerContext] = useState("");
   const [, tick] = useState(0);
   const thread = useRef<HTMLDivElement>(null);
 
@@ -300,7 +319,7 @@ export default function Workspace({
           disabled={agent.busy}
         >
           <Radio size={14} />
-          Run guided demo
+          Guided walkthrough (sample caller)
         </button>
         <button
           className="btn primary"
@@ -325,7 +344,7 @@ export default function Workspace({
         <div className="guide-banner">
           <Sparkles size={15} />
           <span>{agent.guide}</span>
-          {agent.busy && <button onClick={agent.stopGuide}>Stop demo</button>}
+          {agent.busy && <button onClick={agent.stopGuide}>Stop walkthrough</button>}
         </div>
       )}
 
@@ -333,7 +352,7 @@ export default function Workspace({
         <Metric
           label="Missed-call queue"
           value={state.callers.filter(value => value.status === "idle").length}
-          note="Synthetic callers · ready to reconnect"
+          note="Workspace callers · ready to reconnect"
           icon={<Phone size={14} />}
         />
         <Metric
@@ -382,7 +401,7 @@ export default function Workspace({
             </label>
             <div className="queue-tabs">
               <b>All callers</b>
-              <span>Sample workspace</span>
+              <span>Your workspace callers</span>
               <Info size={10} />
             </div>
             <div className="queue-list">
@@ -435,11 +454,59 @@ export default function Workspace({
                 Try a different name or course.
               </Empty>
             )}
+            <form
+              className="add-caller-form"
+              onSubmit={event => {
+                event.preventDefault();
+                void agent.addCaller({
+                  name: newCallerName.trim(),
+                  course: newCallerCourse,
+                  context: newCallerContext.trim() || undefined,
+                });
+                setNewCallerName("");
+                setNewCallerContext("");
+              }}
+            >
+              <span className="mini-label">Add a real caller</span>
+              <input
+                value={newCallerName}
+                onChange={event => setNewCallerName(event.target.value)}
+                placeholder="Caller name"
+                aria-label="New caller name"
+                maxLength={80}
+              />
+              <div className="add-caller-row">
+                <select
+                  value={newCallerCourse}
+                  onChange={event =>
+                    setNewCallerCourse(event.target.value as "NEET" | "JEE")
+                  }
+                  aria-label="New caller course"
+                >
+                  <option value="NEET">NEET</option>
+                  <option value="JEE">JEE</option>
+                </select>
+                <input
+                  value={newCallerContext}
+                  onChange={event => setNewCallerContext(event.target.value)}
+                  placeholder="Context (optional)"
+                  aria-label="New caller context"
+                  maxLength={240}
+                />
+              </div>
+              <button
+                className="btn subtle small"
+                type="submit"
+                disabled={agent.busy || !newCallerName.trim()}
+              >
+                Add caller
+              </button>
+            </form>
             <div className="queue-footer">
               <ShieldCheck size={15} />
               <span>
-                Demo data only. No real phone calls are placed from this
-                workspace.
+                No real phone calls are placed from this workspace. Callers
+                you add here are saved with their own memory.
               </span>
             </div>
           </Panel>
@@ -1125,9 +1192,11 @@ export default function Workspace({
           ·{" "}
           {latest?.mode === "moss"
             ? "Last turn on Moss"
-            : latest?.mode === "fallback"
-              ? "Moss error · local fallback"
-              : "Local rules mode"}
+            : latest?.mode === "llm"
+              ? `Last turn · ${latest.brain ?? "Live LLM"}`
+              : latest?.mode === "local"
+                ? "Last turn · local fallback (model unavailable)"
+                : state.runtime.brain}
         </span>
       </div>
     </>

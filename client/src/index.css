@@ -3063,3 +3063,46 @@ button {
     grid-template-columns: 1fr;
   }
 }
+
+/* Live-agent workspace forms (add caller / knowledge / slots) */
+.add-caller-form {
+  display: grid;
+  gap: 8px;
+  padding: 12px 13px;
+  border-top: 1px solid var(--border);
+}
+.add-caller-form input,
+.add-caller-form select,
+.knowledge-editor input,
+.knowledge-editor select,
+.knowledge-editor textarea,
+.slots-editor input {
+  width: 100%;
+  border: 1px solid #434952;
+  border-radius: 6px;
+  background: #12171b;
+  color: #dce2eb;
+  padding: 9px 10px;
+  font-size: 12px;
+}
+.add-caller-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.add-caller-row select {
+  width: auto;
+  flex: 0 0 auto;
+}
+.knowledge-editor {
+  display: grid;
+  gap: 10px;
+}
+.knowledge-editor form {
+  display: grid;
+  gap: 8px;
+}
+.slots-editor {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}

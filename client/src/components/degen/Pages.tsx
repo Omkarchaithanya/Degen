@@ -153,8 +153,8 @@ export function Callers({
           ))}
       </div>
       <p className="page-footer">
-        Profiles are synthetic samples. Edits and conversations are saved only
-        to your isolated demo workspace.
+        Sample profiles are labelled in the workspace; callers you add and
+        all edits/conversations are saved to your isolated workspace.
       </p>
     </>
   );
@@ -162,12 +162,20 @@ export function Callers({
 export function Knowledge({
   state,
   onSource,
+  agent,
 }: {
   state: StateResponse;
   onSource: (record: KnowledgeRecord) => void;
+  agent?: Agent;
 }) {
   const [course, setCourse] = useState("all");
   const [query, setQuery] = useState("");
+  const [draftTitle, setDraftTitle] = useState("");
+  const [draftText, setDraftText] = useState("");
+  const [draftCourse, setDraftCourse] = useState<"NEET" | "JEE" | "all">("all");
+  const [draftTags, setDraftTags] = useState("");
+  const [slotsText, setSlotsText] = useState(state.slots.join(", "));
+  const customCount = state.knowledge.filter(r => r.id.startsWith("custom-")).length;
   const [ragCourse, setRagCourse] = useState<Course>("NEET");
   const [ragQuery, setRagQuery] = useState(
     "My budget is ₹60,000 — what is the fee, evening batch timing, and refund policy?"
@@ -331,8 +339,117 @@ export function Knowledge({
             aria-label="Search knowledge base"
           />
         </label>
-        <Badge tone="cyan">{state.knowledge.length} SEEDED RECORDS</Badge>
+        <Badge tone="cyan">
+          {state.knowledge.length} RECORDS · {customCount} YOURS
+        </Badge>
       </div>
+      {agent && (
+        <>
+          <Panel className="knowledge-editor">
+            <div className="panel-header">
+              <h2>
+                <FileText size={14} />
+                Add your own knowledge
+              </h2>
+              <Badge tone="lime">LIVE RETRIEVAL</Badge>
+            </div>
+            <p className="subtle-caption" style={{ marginBottom: 10 }}>
+              Records you save here are retrieved by the live agent on the
+              next turn — no redeploy, no code edit. Seed records below are
+              labelled samples you can keep or ignore.
+            </p>
+            <form
+              onSubmit={event => {
+                event.preventDefault();
+                if (!draftTitle.trim() || !draftText.trim()) return;
+                void agent.addKnowledge({
+                  title: draftTitle.trim(),
+                  text: draftText.trim(),
+                  course: draftCourse,
+                  tags: draftTags
+                    .split(",")
+                    .map(t => t.trim().toLowerCase())
+                    .filter(Boolean),
+                });
+                setDraftTitle("");
+                setDraftText("");
+                setDraftTags("");
+              }}
+            >
+              <input
+                className="field-input"
+                value={draftTitle}
+                onChange={event => setDraftTitle(event.target.value)}
+                placeholder="Record title — e.g. Hostel & WiFi policy"
+                aria-label="Knowledge record title"
+                maxLength={120}
+              />
+              <textarea
+                className="field-input"
+                value={draftText}
+                onChange={event => setDraftText(event.target.value)}
+                placeholder="Exact facts the agent may quote — fees, timings, policies…"
+                aria-label="Knowledge record text"
+                maxLength={4000}
+                rows={3}
+              />
+              <div className="add-caller-row">
+                <select
+                  value={draftCourse}
+                  onChange={event =>
+                    setDraftCourse(event.target.value as "NEET" | "JEE" | "all")
+                  }
+                  aria-label="Knowledge course"
+                >
+                  <option value="all">All courses</option>
+                  <option value="NEET">NEET</option>
+                  <option value="JEE">JEE</option>
+                </select>
+                <input
+                  value={draftTags}
+                  onChange={event => setDraftTags(event.target.value)}
+                  placeholder="tags, comma separated"
+                  aria-label="Knowledge tags"
+                />
+                <button
+                  className="btn primary small"
+                  type="submit"
+                  disabled={agent.busy || !draftTitle.trim() || !draftText.trim()}
+                >
+                  Save record
+                </button>
+              </div>
+            </form>
+            <form
+              className="slots-editor"
+              onSubmit={event => {
+                event.preventDefault();
+                const slots = slotsText
+                  .split(",")
+                  .map(s => s.trim())
+                  .filter(Boolean);
+                if (slots.length) void agent.updateSlots(slots);
+              }}
+            >
+              <label className="field-label" htmlFor="demo-slots-input">
+                Demo slots (comma separated)
+              </label>
+              <div className="add-caller-row">
+                <input
+                  id="demo-slots-input"
+                  className="field-input"
+                  value={slotsText}
+                  onChange={event => setSlotsText(event.target.value)}
+                  aria-label="Demo slot labels"
+                />
+                <button className="btn subtle small" type="submit" disabled={agent.busy}>
+                  Save slots
+                </button>
+              </div>
+            </form>
+          </Panel>
+        </>
+      )}
       <div className="knowledge-layout">
         <Panel className="knowledge-sidebar">
           {[
@@ -365,8 +482,19 @@ export function Knowledge({
                       {record.course === "all"
                         ? "Shared policy"
                         : record.course}
+                      {record.id.startsWith("custom-") ? " · Your record" : " · Sample"}
                     </small>
                   </div>
+                  {agent && record.id.startsWith("custom-") && (
+                    <button
+                      className="btn subtle small"
+                      onClick={() => void agent.deleteKnowledge(record.id)}
+                      disabled={agent.busy}
+                      aria-label={`Remove ${record.title}`}
+                    >
+                      Remove
+                    </button>
+                  )}
                   <button
                     className="icon-button"
                     onClick={() => onSource(record)}
@@ -394,9 +522,10 @@ export function Knowledge({
         </div>
       </div>
       <div className="evidence-note">
-        These are clearly labelled synthetic institute records. In live mode,
-        the named Moss index must contain the same current information. Unknown
-        questions are escalated rather than filled with invented facts.
+        Sample records are labelled “Sample”. Records you add are labelled
+        “Your record” and are retrieved live. Unknown questions are escalated
+        rather than filled with invented facts. In Moss mode, the named Moss
+        index must contain the same current information.
       </div>
     </>
   );
@@ -543,6 +672,7 @@ export function Evidence({ state }: { state: StateResponse }) {
   const live = receipts.filter(
     receipt => receipt.mode === "moss" && receipt.ttftMs != null
   );
+  const llmReceipts = receipts.filter(receipt => receipt.mode === "llm");
   const recovered = state.activity.some(event =>
     /resum|recover|prior conversation restored/i.test(
       event.type + event.title + event.detail
@@ -618,10 +748,12 @@ export function Evidence({ state }: { state: StateResponse }) {
             <Zap size={14} />
             Latency receipts
           </h2>
-          <Badge tone={live.length ? "lime" : "coral"}>
+          <Badge tone={live.length || llmReceipts.length ? "lime" : "coral"}>
             {live.length
               ? `${live.length} LIVE MOSS SAMPLES`
-              : "NO LIVE MOSS PROOF YET"}
+              : llmReceipts.length
+                ? `${llmReceipts.length} LIVE LLM TURNS · NO MOSS TTFT`
+                : "NO LIVE MODEL PROOF YET"}
           </Badge>
         </div>
         {receipts.length ? (
@@ -644,9 +776,9 @@ export function Evidence({ state }: { state: StateResponse }) {
                     <td>
                       <Badge
                         tone={
-                          receipt.mode === "moss"
+                          receipt.mode === "moss" || receipt.mode === "llm"
                             ? "lime"
-                            : receipt.mode === "fallback"
+                            : receipt.mode === "local" || receipt.mode === "fallback"
                               ? "coral"
                               : ""
                         }
@@ -664,7 +796,9 @@ export function Evidence({ state }: { state: StateResponse }) {
                           ? receipt.ttftMs < 200
                             ? "Below 200 ms"
                             : "Above target"
-                          : "No model token emitted"}
+                          : receipt.mode === "llm"
+                            ? "Non-streaming model · full turn at right"
+                            : "No model token emitted"}
                       </small>
                     </td>
                     <td>
@@ -672,7 +806,7 @@ export function Evidence({ state }: { state: StateResponse }) {
                       <small>
                         {receipt.mode === "moss"
                           ? "Moss timing header"
-                          : "Local record lookup"}
+                          : "Hybrid RAG lookup"}
                       </small>
                     </td>
                     <td>{ms(receipt.processingMs)} ms</td>
@@ -690,16 +824,16 @@ export function Evidence({ state }: { state: StateResponse }) {
             title="Measurements begin with a conversation."
             icon={<Zap size={22} />}
           >
-            Run a callback. Local processing is labelled separately from Moss
-            TTFT.
+            Run a callback. Each receipt names the brain that answered
+            (Moss, live LLM, or labelled local fallback).
           </Empty>
         )}
       </Panel>
       <div className="evidence-note">
         <b>What counts as proof?</b> Moss TTFT is the elapsed time from the
         upstream request to its first text token. Retrieval comes from{" "}
-        <code>X-Moss-Retrieve-Ms</code>. Local rules do not produce model
-        tokens, so their TTFT stays blank. The 200 ms / 10 ms figures are
+        <code>X-Moss-Retrieve-Ms</code>. Live LLM turns report full processing time;
+        labelled local fallbacks produce no model tokens, so TTFT stays blank. The 200 ms / 10 ms figures are
         targets—not invented results. Browser speech and network timing are not
         included in inference TTFT.
       </div>
@@ -741,11 +875,9 @@ export function Settings({ state }: { state: StateResponse }) {
             <span className="integration-icon">
               <Zap size={20} />
             </span>
-            <h2>Moss Inference</h2>
-            <Badge tone={state.runtime.mossConfigured ? "lime" : "coral"}>
-              {state.runtime.mossConfigured
-                ? "Credentials configured"
-                : "Not configured"}
+            <h2>Live agent brain</h2>
+            <Badge tone={state.runtime.mossConfigured || state.runtime.llmConfigured ? "lime" : "coral"}>
+              {state.runtime.brain}
             </Badge>
           </div>
           <p>
@@ -754,13 +886,13 @@ export function Settings({ state }: { state: StateResponse }) {
             call—see Evidence for actual receipts.
           </p>
           <pre>
-            MOSS_PROJECT_ID
+            Active brain: {state.runtime.brain}
             <br />
-            MOSS_PROJECT_KEY
+            Model: {state.runtime.model}
             <br />
-            MOSS_INDEX=institute
+            Moss keys: {state.runtime.mossConfigured ? "configured" : "not set — live LLM active"}
             <br />
-            model: {state.runtime.model}
+            MOSS_PROJECT_ID / MOSS_PROJECT_KEY / MOSS_INDEX=institute
           </pre>
           <p className="subtle-caption">
             Add credentials through the project’s protected settings, never in
@@ -790,8 +922,8 @@ export function Settings({ state }: { state: StateResponse }) {
             application restarts.
           </p>
           <div className="memory-note">
-            Synthetic contacts only. The browser holds a workspace access token.
-            Do not share the token or use this demo for real customer data.
+            Callers you add are stored in this workspace only. The browser
+            holds a workspace access token — do not share it.
           </div>
           <Link className="btn subtle" href="/callers">
             <BrainCircuit size={13} />

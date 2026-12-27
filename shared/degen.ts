@@ -1,6 +1,10 @@
 export type Course = "NEET" | "JEE";
 export type CallStatus = "idle" | "connected" | "interrupted" | "completed";
-export type AgentMode = "local" | "moss" | "fallback";
+export type AgentMode = "moss" | "llm" | "local" | "fallback";
+export interface PlanStep {
+  tool: string;
+  detail: string;
+}
 export interface KnowledgeRecord {
   id: string;
   course: Course | "all";
@@ -48,6 +52,10 @@ export interface Receipt {
   intent: string;
   sources: KnowledgeRecord[];
   rag?: RagTelemetry;
+  /** Real tool steps the live planner executed for this turn. */
+  plan?: PlanStep[];
+  /** Human-readable brain that produced the answer (e.g. "Live LLM · gpt-6-luna"). */
+  brain?: string;
   error?: string;
 }
 export interface Message {
@@ -105,12 +113,18 @@ export interface Workspace {
   bookings: Booking[];
   trace: ActionStep[];
   activity: Activity[];
+  /** User-managed knowledge records layered on top of the seed corpus. */
+  knowledge?: KnowledgeRecord[];
+  /** User-managed demo slot labels. Defaults to the seed slots. */
+  slots?: string[];
 }
 export interface StateResponse extends Workspace {
   knowledge: KnowledgeRecord[];
   slots: string[];
   runtime: {
     mossConfigured: boolean;
+    llmConfigured: boolean;
+    brain: string;
     model: string;
     persistence: "database" | "memory";
     telephony: false;

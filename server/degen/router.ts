@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
 import { Router } from "express";
-import type { Caller, Course, StateResponse, Workspace } from "@shared/degen";
-import { addActivity, addMessage, addTrace, callbackGreeting, courseKnowledge, getCaller, isAllowedSlot, newBooking, toStateResponse } from "./domain";
-import { generateReply, mossConfigured } from "./moss";
+import type { Caller, Course, KnowledgeRecord, StateResponse, Workspace } from "@shared/degen";
+import { activeBrainLabel, generateAgentReply, llmConfigured } from "./agent";
+import { addActivity, addMessage, addTrace, callbackGreeting, getCaller, isAllowedSlot, isSeedRecordId, newBooking, toStateResponse, workspaceKnowledge, workspaceSlots } from "./domain";
+import { mossConfigured, mossModel } from "./moss";
 import { DegenStore } from "./persistence";
 import {
   buildStructuredJoin,
@@ -74,7 +75,19 @@ async function exclusive<T>(hash: string, operation: () => Promise<T>): Promise<
 async function readState(hash: string): Promise<{ state: StateResponse; store: DegenStore }> {
   const store = await DegenStore.create(hash);
   const workspace = await store.load();
-  return { state: toStateResponse(workspace, store.mode, mossConfigured()), store };
+  return { state: stateFor(workspace, store.mode), store };
+}
+
+function brainInfo() {
+  return {
+    llmConfigured: llmConfigured(),
+    brain: activeBrainLabel(),
+    model: mossConfigured() ? mossModel() : process.env.DEGEN_LLM_MODEL || "gpt-6-luna",
+  };
+}
+
+function stateFor(workspace: Workspace, mode: "database" | "memory"): StateResponse {
+  return toStateResponse(workspace, mode, mossConfigured(), brainInfo());
 }
 
 function callerIdFrom(body: Record<string, unknown>): string | undefined {
@@ -104,6 +117,49 @@ function connectedCaller(workspace: Workspace, callerId?: string): Caller {
 function addMutationTrace(workspace: Parameters<typeof addTrace>[0], caller: Caller, detail: string): void {
   addTrace(workspace, "workspace-write", "WRITE", "success", detail);
   addActivity(workspace, caller.id, "workspace", "Workspace updated", detail);
+}
+
+const CALLER_COLORS = ["#d5f86b", "#79e6f2", "#b99cff", "#ffb86b", "#7bf1a8", "#ff9ecf"];
+
+function initialsFor(name: string): string {
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map(part => part[0]?.toUpperCase() ?? "")
+    .join("") || "?";
+}
+
+function knowledgeFrom(body: Record<string, unknown>): Omit<KnowledgeRecord, "id"> {
+  const title = requiredString(body.title, "title", 120);
+  const text = requiredString(body.text, "text", 4000);
+  const rawCourse = optionalString(body.course, "course", 16) ?? "all";
+  if (rawCourse !== "NEET" && rawCourse !== "JEE" && rawCourse !== "all") {
+    throw new HttpError(400, "course must be NEET, JEE, or all.");
+  }
+  const source = optionalString(body.source, "source", 160) ?? "Workspace knowledge (user-added)";
+  const rawTags = Array.isArray(body.tags)
+    ? body.tags.filter((t): t is string => typeof t === "string").map(t => t.trim().toLowerCase()).filter(Boolean).slice(0, 12)
+    : typeof body.tags === "string"
+      ? body.tags.split(",").map(t => t.trim().toLowerCase()).filter(Boolean).slice(0, 12)
+      : [];
+  return { title, text, course: rawCourse, source, tags: rawTags.length ? rawTags : ["custom"] };
+}
+
+function slotsFrom(body: Record<string, unknown>): string[] {
+  const raw = body.slots;
+  const list = Array.isArray(raw)
+    ? raw.filter((s): s is string => typeof s === "string")
+    : typeof raw === "string"
+      ? raw.split(",")
+      : null;
+  if (!list) throw new HttpError(400, "slots must be a list of labels.");
+  const cleaned = [...new Set(list.map(s => s.trim()).filter(Boolean))].slice(0, 8);
+  if (!cleaned.length) throw new HttpError(400, "Provide at least one demo slot label.");
+  for (const slot of cleaned) {
+    if (slot.length > 80) throw new HttpError(400, "Each slot label must be 80 characters or fewer.");
+  }
+  return cleaned;
 }
 
 export function createDegenRouter(): Router {
@@ -140,7 +196,7 @@ export function createDegenRouter(): Router {
         addTrace(workspace, "read-caller", "READ", "success", `Loaded ${caller.name}'s saved context.`);
         addMutationTrace(workspace, caller, resumed ? "Callback connected; prior conversation restored." : "Callback connected; no prior history was assumed.");
         await store.save(workspace);
-        return toStateResponse(workspace, store.mode, mossConfigured());
+        return stateFor(workspace, store.mode);
       });
       res.json(result);
     } catch (error) {
@@ -160,7 +216,7 @@ export function createDegenRouter(): Router {
         caller.nextStep = "Resume this caller with the saved transcript and decisions";
         addMutationTrace(workspace, caller, "Callback interrupted; transcript and next step retained.");
         await store.save(workspace);
-        return toStateResponse(workspace, store.mode, mossConfigured());
+        return stateFor(workspace, store.mode);
       });
       res.json(result);
     } catch (error) {
@@ -182,7 +238,7 @@ export function createDegenRouter(): Router {
         caller.nextStep = "Use the saved preferences in the next callback";
         addMutationTrace(workspace, caller, "Caller preferences saved to the workspace.");
         await store.save(workspace);
-        return toStateResponse(workspace, store.mode, mossConfigured());
+        return stateFor(workspace, store.mode);
       });
       res.json(result);
     } catch (error) {
@@ -200,14 +256,14 @@ export function createDegenRouter(): Router {
         const store = await DegenStore.create(hash);
         const workspace = await store.load();
         const caller = connectedCaller(workspace, callerIdFrom(body));
-        if (!isAllowedSlot(slot)) throw new HttpError(400, "That demo slot is not available.");
+        if (!isAllowedSlot(workspace, slot)) throw new HttpError(400, "That demo slot is not available.");
         addTrace(workspace, "check-demo-capacity", "READ", "success", `Checked ${slot} for ${caller.course}.`);
         const existing = workspace.bookings.find(booking => booking.callerId === caller.id && booking.course === caller.course && booking.slot === slot);
         if (existing) {
           caller.nextStep = `Booking ${existing.id} is already recorded; no duplicate was created`;
           addTrace(workspace, "persist-booking", "WRITE", "success", "Idempotent booking request returned the existing internal booking.");
           await store.save(workspace);
-          return toStateResponse(workspace, store.mode, mossConfigured());
+          return stateFor(workspace, store.mode);
         }
         if (caller.course === "NEET" && workspace.bookings.some(booking => booking.course === "NEET")) {
           addTrace(workspace, "persist-booking", "WRITE", "blocked", "The single synthetic NEET seat is already held in this workspace.");
@@ -221,7 +277,7 @@ export function createDegenRouter(): Router {
         addTrace(workspace, "persist-booking", "WRITE", "success", `Internal booking ${booking.id} saved; no external delivery was attempted.`);
         addActivity(workspace, caller.id, "booking", "Internal demo booked", `${booking.slot} · externalDelivery=false`);
         await store.save(workspace);
-        return toStateResponse(workspace, store.mode, mossConfigured());
+        return stateFor(workspace, store.mode);
       });
       res.json(result);
     } catch (error) {
@@ -239,6 +295,8 @@ export function createDegenRouter(): Router {
         const store = await DegenStore.create(hash);
         const workspace = await store.load();
         const caller = connectedCaller(workspace);
+        const corpus = workspaceKnowledge(workspace);
+        const slots = workspaceSlots(workspace);
         res.status(200).set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no" });
         res.flushHeaders();
         res.write(`data: ${JSON.stringify({ type: "stage", stage: "retrieving", detail: `Filtering ${caller.course} records & recalling ${caller.name.split(" ")[0]}'s preferences…` })}\n\n`);
@@ -247,7 +305,7 @@ export function createDegenRouter(): Router {
           caller.preferences = { ...caller.preferences, ...extractedPreferences };
         }
         const structuredJoin = buildStructuredJoin(workspace, caller, extractedPreferences);
-        const retrieval = retrieveHybridRag(caller.course, text);
+        const retrieval = retrieveHybridRag(caller.course, text, corpus);
         const sources = retrieval.sources;
         const localRetrievalMs = retrieval.retrievalMs;
         const alreadyBooked = workspace.bookings.some(b => b.callerId === caller.id);
@@ -266,14 +324,38 @@ export function createDegenRouter(): Router {
           sources.length ? "success" : "blocked",
           sources.length
             ? `Hybrid RAG matched ${sources.length} ${caller.course} record${sources.length === 1 ? "" : "s"} (${retrieval.subQueries.join(", ") || "semantic"}) in ${localRetrievalMs.toFixed(1)} ms.`
-            : "No grounded seed record matched; escalation required."
+            : "No grounded record matched; escalation required."
         );
-        res.write(`data: ${JSON.stringify({ type: "stage", stage: "inferring", detail: sources.length ? `Hybrid RAG matched ${sources.length} ${caller.course} record${sources.length === 1 ? "" : "s"} in ${localRetrievalMs.toFixed(1)} ms · generating reply…` : "No grounded course record matched · preparing escalation…", retrievalMs: localRetrievalMs, sourceCount: sources.length })}\n\n`);
+        const brain = brainInfo().brain;
+        res.write(`data: ${JSON.stringify({ type: "stage", stage: "inferring", detail: sources.length ? `Hybrid RAG matched ${sources.length} ${caller.course} record${sources.length === 1 ? "" : "s"} in ${localRetrievalMs.toFixed(1)} ms · ${brain} planning tools…` : `No grounded course record matched · ${brain} preparing escalation…`, retrievalMs: localRetrievalMs, sourceCount: sources.length })}\n\n`);
         let streamed = false;
-        const result = await generateReply(caller, text, sources, delta => {
-          streamed = true;
-          res.write(`data: ${JSON.stringify({ type: "delta", text: delta })}\n\n`);
-        }, localRetrievalMs, ragContext);
+        const result = await generateAgentReply(
+          {
+            workspace,
+            caller,
+            knowledge: corpus,
+            history: caller.messages,
+            sources,
+            localRetrievalMs,
+            ragContext,
+            retrieve: query => retrieveHybridRag(caller.course, query, corpus).sources,
+            checkSlots: () => ({
+              slots,
+              booked: workspace.bookings.some(b => b.callerId === caller.id),
+              seatNote: structuredJoin.seatCapacity,
+            }),
+            onTool: (tool, detail) => {
+              const kind = tool === "escalate_to_admissions" ? "blocked" : "success";
+              addTrace(workspace, tool, "READ", kind as "success" | "blocked", detail);
+            },
+          },
+          delta => {
+            streamed = true;
+            res.write(`data: ${JSON.stringify({ type: "delta", text: delta })}\n\n`);
+          }
+        );
+        result.receipt.plan = result.plan;
+        result.receipt.brain = brainInfo().brain;
         const postCheck = result.receipt.rag?.postCheck;
         if (postCheck) {
           addTrace(
@@ -291,9 +373,9 @@ export function createDegenRouter(): Router {
         caller.nextStep = result.receipt.sources.length ? "Confirm the caller's decision or schedule the next step" : "Escalate the unanswered question to admissions";
         const message = addMessage(caller, "agent", result.text, result.receipt);
         addTrace(workspace, "persist-conversation", "WRITE", "success", "Caller and agent messages, preferences, and next step persisted.");
-        addActivity(workspace, caller.id, "conversation", "Callback turn saved", result.receipt.mode === "local" ? "Deterministic local response" : `${result.receipt.mode} response`);
+        addActivity(workspace, caller.id, "conversation", "Callback turn saved", `${result.receipt.mode} response · ${brainInfo().brain}`);
         await store.save(workspace);
-        const state = toStateResponse(workspace, store.mode, mossConfigured());
+        const state = stateFor(workspace, store.mode);
         if (!streamed) res.write(`data: ${JSON.stringify({ type: "delta", text: result.text })}\n\n`);
         res.write(`data: ${JSON.stringify({ type: "complete", state, message })}\n\n`);
       });
@@ -303,6 +385,114 @@ export function createDegenRouter(): Router {
         res.write(`data: ${JSON.stringify({ type: "error", error: error instanceof Error ? error.message : "The callback could not be completed." })}\n\n`);
         res.end();
       } else sendJsonError(res, error);
+    }
+  });
+
+  router.post("/callers", async (req, res) => {
+    try {
+      const hash = sessionHash(req);
+      const body = bodyObject(req);
+      const name = requiredString(body.name, "name", 80);
+      const rawCourse = optionalString(body.course, "course", 16) ?? "NEET";
+      if (rawCourse !== "NEET" && rawCourse !== "JEE") throw new HttpError(400, "course must be NEET or JEE.");
+      const course: Course = rawCourse;
+      const phone = optionalString(body.phone, "phone", 40) ?? "Added in workspace";
+      const context = optionalString(body.context, "context", 240) ?? `${course} admissions enquiry.`;
+      const result = await exclusive(hash, async () => {
+        const store = await DegenStore.create(hash);
+        const workspace = await store.load();
+        const id = `caller-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+        const caller: Caller = {
+          id,
+          name,
+          initials: initialsFor(name),
+          phone,
+          course,
+          context,
+          color: CALLER_COLORS[workspace.callers.length % CALLER_COLORS.length],
+          status: "idle",
+          preferences: { time: "Not set", budget: "Not set", language: "English" },
+          messages: [],
+          nextStep: "Callback not started",
+          attempts: 0,
+          lastContact: null,
+        };
+        workspace.callers.push(caller);
+        addTrace(workspace, "workspace-write", "WRITE", "success", `Caller ${name} added to the workspace.`);
+        addActivity(workspace, caller.id, "caller", "Caller added", `${name} · ${course}`);
+        await store.save(workspace);
+        return stateFor(workspace, store.mode);
+      });
+      res.json(result);
+    } catch (error) {
+      sendJsonError(res, error);
+    }
+  });
+
+  router.post("/knowledge", async (req, res) => {
+    try {
+      const hash = sessionHash(req);
+      const body = bodyObject(req);
+      const draft = knowledgeFrom(body);
+      const result = await exclusive(hash, async () => {
+        const store = await DegenStore.create(hash);
+        const workspace = await store.load();
+        const record: KnowledgeRecord = {
+          id: `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+          ...draft,
+        };
+        workspace.knowledge = [...(workspace.knowledge ?? []), record];
+        const active = workspace.callers.find(c => c.id === workspace.activeCallerId);
+        addTrace(workspace, "workspace-write", "WRITE", "success", `Knowledge record "${record.title}" added; the agent will retrieve it on future turns.`);
+        if (active) addActivity(workspace, active.id, "knowledge", "Knowledge added", record.title);
+        await store.save(workspace);
+        return stateFor(workspace, store.mode);
+      });
+      res.json(result);
+    } catch (error) {
+      sendJsonError(res, error);
+    }
+  });
+
+  router.delete("/knowledge/:id", async (req, res) => {
+    try {
+      const hash = sessionHash(req);
+      const id = req.params.id;
+      const result = await exclusive(hash, async () => {
+        const store = await DegenStore.create(hash);
+        const workspace = await store.load();
+        if (isSeedRecordId(id)) throw new HttpError(400, "Seed sample records cannot be deleted; add your own records instead.");
+        const before = (workspace.knowledge ?? []).length;
+        workspace.knowledge = (workspace.knowledge ?? []).filter(r => r.id !== id);
+        if (workspace.knowledge.length === before) throw new HttpError(404, "Knowledge record not found in this workspace.");
+        addTrace(workspace, "workspace-write", "WRITE", "success", `Knowledge record ${id} removed from the workspace.`);
+        await store.save(workspace);
+        return stateFor(workspace, store.mode);
+      });
+      res.json(result);
+    } catch (error) {
+      sendJsonError(res, error);
+    }
+  });
+
+  router.post("/slots", async (req, res) => {
+    try {
+      const hash = sessionHash(req);
+      const body = bodyObject(req);
+      const slots = slotsFrom(body);
+      const result = await exclusive(hash, async () => {
+        const store = await DegenStore.create(hash);
+        const workspace = await store.load();
+        workspace.slots = slots;
+        const active = workspace.callers.find(c => c.id === workspace.activeCallerId);
+        addTrace(workspace, "workspace-write", "WRITE", "success", `Demo slots updated: ${slots.join(", ")}.`);
+        if (active) addActivity(workspace, active.id, "slots", "Demo slots updated", slots.join(" · "));
+        await store.save(workspace);
+        return stateFor(workspace, store.mode);
+      });
+      res.json(result);
+    } catch (error) {
+      sendJsonError(res, error);
     }
   });
 
@@ -335,7 +525,7 @@ export function createDegenRouter(): Router {
           previewCaller,
           extractedPreferences
         );
-        const retrieval = retrieveHybridRag(course, query);
+        const retrieval = retrieveHybridRag(course, query, workspaceKnowledge(workspace));
         const alreadyBooked = workspace.bookings.some(
           b => b.callerId === sampleCaller.id
         );

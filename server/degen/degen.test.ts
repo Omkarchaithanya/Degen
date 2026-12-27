@@ -3,10 +3,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDegenRouter } from "./router";
 import { resetMemorySnapshots } from "./persistence";
 import { parseMossSseFrame } from "./moss";
+import { generateAgentReply } from "./agent";
+import { createDemoWorkspace } from "./domain";
 import type { StateResponse } from "@shared/degen";
 
 const session = "test-session-0123456789abcdef";
 
+/**
+ * These handler tests must be hermetic: the live agent would otherwise call
+ * the real LLM service (4-6s/turn, non-deterministic wording). We isolate
+ * ONLY that external service boundary by clearing MANUS_API_URL/KEY, which
+ * puts the agent on its explicitly-labelled local fallback. Live-LLM
+ * behaviour is covered separately in agent.live.test.ts (skipped without
+ * credentials) — never by calling a real model in the default suite.
+ */
 async function withServer<T>(run: (baseUrl: string) => Promise<T>): Promise<T> {
   const app = express();
   app.use(express.json());
@@ -38,12 +48,15 @@ beforeEach(() => {
   vi.stubEnv("DEGEN_STORAGE", "memory");
   vi.stubEnv("MOSS_PROJECT_ID", "");
   vi.stubEnv("MOSS_PROJECT_KEY", "");
+  // Force the labelled local fallback: no external model service in tests.
+  vi.stubEnv("MANUS_API_URL", "");
+  vi.stubEnv("MANUS_API_KEY", "");
   resetMemorySnapshots();
 });
 
 afterEach(() => vi.unstubAllEnvs());
 
-describe("Degen backend", () => {
+describe("Degen backend (labelled local fallback, hermetic)", () => {
   it("rejects turn and booking before callback and accepts explicit preference clears", async () => {
     await withServer(async baseUrl => {
       const turn = await request(baseUrl, "/turn", json({ text: "Hello" }));
@@ -57,6 +70,8 @@ describe("Degen backend", () => {
       const grounded = await request(baseUrl, "/turn", json({ text: "What is the NEET fee?" }));
       const delta = grounded.body.slice(0, grounded.body.indexOf('"type":"complete"'));
       expect(delta).not.toContain("as ");
+      // Fallback must be honestly labelled, never disguised as a live model.
+      expect(grounded.body).toContain('"mode":"local"');
     });
   });
 
@@ -68,6 +83,8 @@ describe("Degen backend", () => {
       expect(body.callers).toHaveLength(3);
       expect(body.callers.every((caller: any) => caller.messages.length === 0 && caller.lastContact === null)).toBe(true);
       expect(body.runtime.persistence).toBe("memory");
+      expect(body.runtime.llmConfigured).toBe(false);
+      expect(body.runtime.brain).toContain("Local rules");
     });
   });
 
@@ -102,7 +119,7 @@ describe("Degen backend", () => {
     });
   });
 
-  it("requires explicit booking confirmation, is idempotent, and enforces synthetic NEET capacity", async () => {
+  it("requires explicit booking confirmation, is idempotent, and enforces NEET single-seat capacity", async () => {
     await withServer(async baseUrl => {
       await request(baseUrl, "/callback", json({ callerId: "priya" }));
       const inquiry = await request(baseUrl, "/book", json({ slot: "Thu 4:00 PM", confirmed: false }));
@@ -112,6 +129,8 @@ describe("Degen backend", () => {
       expect(first.body.bookings).toHaveLength(1);
       const duplicate = await request(baseUrl, "/book", json({ slot: "Thu 4:00 PM", confirmed: true }));
       expect(duplicate.body.bookings).toHaveLength(1);
+      // A different slot for the same NEET caller is also blocked: the
+      // workspace holds a single synthetic NEET demo seat (sample policy).
       const secondSlot = await request(baseUrl, "/book", json({ slot: "Sat 4:00 PM", confirmed: true }));
       expect(secondSlot.response.status).toBe(409);
       expect(secondSlot.body.error).toContain("single NEET demo seat");
@@ -140,6 +159,65 @@ describe("Degen backend", () => {
       expect(sneha.status).toBe("connected");
       expect(sneha.lastContact).not.toBe(callbackStartedAt);
     });
+  });
+
+  it("adds a workspace caller and retrieves user-added knowledge live (no code edit)", async () => {
+    await withServer(async baseUrl => {
+      const added = await request(baseUrl, "/callers", json({ name: "Asha Khan", course: "NEET", context: "Asking about hostel." }));
+      expect(added.response.status).toBe(200);
+      const asha = added.body.callers.find((c: any) => c.name === "Asha Khan");
+      expect(asha).toBeTruthy();
+      expect(asha.messages).toHaveLength(0);
+
+      const saved = await request(baseUrl, "/knowledge", json({
+        title: "Hostel and WiFi policy",
+        text: "Hostel rooms cost ₹42,000 per year and WiFi is included on all floors.",
+        course: "all",
+        tags: ["hostel", "wifi"],
+      }));
+      expect(saved.response.status).toBe(200);
+      const record = saved.body.knowledge.find((r: any) => r.title === "Hostel and WiFi policy");
+      expect(record.id.startsWith("custom-")).toBe(true);
+
+      await request(baseUrl, "/callback", json({ callerId: asha.id }));
+      const turn = await request(baseUrl, "/turn", json({ text: "What about hostel rooms and WiFi?" }));
+      expect(turn.response.status).toBe(200);
+      expect(turn.body).toContain("₹42,000");
+      expect(turn.body).toContain("WiFi is included");
+
+      // Seed records cannot be deleted; user records can.
+      const delSeed = await request(baseUrl, "/knowledge/neet-fees", { method: "DELETE" });
+      expect(delSeed.response.status).toBe(400);
+      const delCustom = await request(baseUrl, `/knowledge/${record.id}`, { method: "DELETE" });
+      expect(delCustom.response.status).toBe(200);
+      expect(delCustom.body.knowledge.some((r: any) => r.id === record.id)).toBe(false);
+
+      // Slot labels are workspace-managed too.
+      const slots = await request(baseUrl, "/slots", json({ slots: ["Fri 5:00 PM", "Sun 11:00 AM"] }));
+      expect(slots.response.status).toBe(200);
+      expect(slots.body.slots).toEqual(["Fri 5:00 PM", "Sun 11:00 AM"]);
+      const badSlot = await request(baseUrl, "/book", json({ slot: "Thu 4:00 PM", confirmed: true }));
+      expect(badSlot.response.status).toBe(400);
+    });
+  });
+
+  it("labels the no-model path as local fallback in the agent receipt", async () => {
+    const workspace = createDemoWorkspace();
+    const caller = workspace.callers[0];
+    caller.status = "connected";
+    caller.messages.push({ id: "m1", role: "caller", text: "What is the NEET fee?", at: new Date().toISOString() });
+    const result = await generateAgentReply({
+      workspace,
+      caller,
+      knowledge: workspace.knowledge ?? [],
+      history: caller.messages,
+      sources: [],
+      localRetrievalMs: 1,
+      retrieve: () => [],
+      checkSlots: () => ({ slots: ["Thu 4:00 PM"], booked: false, seatNote: "open" }),
+    }, () => undefined);
+    expect(result.receipt.mode).toBe("local");
+    expect(result.receipt.error).toContain("No live model configured");
   });
 
   it("parses Moss delta frames and represents missing timing separately", () => {

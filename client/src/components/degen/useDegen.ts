@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { StateResponse, Caller } from "@shared/degen";
-import { api, streamTurn } from "@/lib/degen";
+import { api, sessionToken, streamTurn } from "@/lib/degen";
 
 export type LiveStage =
   | "idle"
@@ -172,11 +172,13 @@ export function useDegen() {
       setState(result.state);
       const srcCount = result.message.receipt?.sources.length ?? 0;
       const retMs = result.message.receipt?.retrievalMs;
+      const brain = result.message.receipt?.brain;
+      const planTools = result.message.receipt?.plan?.map(step => step.tool).join(" → ");
       emitLive(
         "completed",
         srcCount > 0
-          ? `Grounded in ${srcCount} ${active?.course ?? "course"} record${srcCount === 1 ? "" : "s"} · saved to MySQL`
-          : "Escalation flagged · conversation persisted to MySQL",
+          ? `${brain ? `${brain} · ` : ""}Grounded in ${srcCount} ${active?.course ?? "course"} record${srcCount === 1 ? "" : "s"}${planTools ? ` · plan: ${planTools}` : ""} · saved to MySQL`
+          : `${brain ? `${brain} · ` : ""}Escalation flagged · conversation persisted to MySQL`,
         { retrievalMs: retMs ?? undefined, sourceCount: srcCount },
         2400
       );
@@ -279,6 +281,71 @@ export function useDegen() {
     if (next) toast.success("Demo booking saved. Message draft is ready.");
   }
 
+  async function addCaller(input: { name: string; course: "NEET" | "JEE"; context?: string }) {
+    const next = await act(
+      "callers",
+      input,
+      "saving_prefs",
+      `Adding ${input.name} to your workspace…`,
+      `${input.name} added · select them to start a live callback`
+    );
+    if (next) toast.success("Caller added to your workspace.");
+    return next;
+  }
+
+  async function addKnowledge(input: {
+    title: string;
+    text: string;
+    course: "NEET" | "JEE" | "all";
+    source?: string;
+    tags?: string[];
+  }) {
+    const next = await act(
+      "knowledge",
+      input,
+      "saving_prefs",
+      "Saving knowledge record…",
+      "Knowledge saved · the agent will retrieve it on the next turn"
+    );
+    if (next) toast.success("Knowledge record saved. Ask the agent about it.");
+    return next;
+  }
+
+  async function deleteKnowledge(id: string) {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    try {
+      // api() only covers GET/POST; DELETE goes through fetch directly.
+      const response = await fetch("/api/degen/knowledge/" + encodeURIComponent(id), {
+        method: "DELETE",
+        headers: { "X-Degen-Session": sessionToken() },
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Could not remove that record.");
+      stateRef.current = data as StateResponse;
+      setState(data as StateResponse);
+      toast.success("Knowledge record removed.");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function updateSlots(slots: string[]) {
+    const next = await act(
+      "slots",
+      { slots },
+      "saving_prefs",
+      "Updating demo slots…",
+      `Demo slots updated: ${slots.join(", ")}`
+    );
+    if (next) toast.success("Demo slots updated.");
+    return next;
+  }
+
   async function runGuide() {
     if (lock.current) return;
     const run = ++guideRun.current;
@@ -289,7 +356,7 @@ export function useDegen() {
         throw new Error("Guided demo stopped. Your progress is saved.");
     };
     try {
-      setGuide("1 / 5 · Starting a sample callback");
+      setGuide("1 / 5 · Starting a live callback (sample caller)");
       emitLive(
         "connecting",
         "Step 1/5 · Connecting Priya Sharma (NEET) & recalling profile…"
@@ -298,7 +365,7 @@ export function useDegen() {
       await pause(340);
       check();
 
-      setGuide("2 / 5 · Answering from institute records");
+      setGuide("2 / 5 · Live agent answering from institute records");
       await turn("Is there a seat in the NEET evening batch?");
       await pause(340);
       check();
@@ -313,7 +380,7 @@ export function useDegen() {
       setGuide("4 / 5 · Interrupting and recovering");
       emitLive(
         "interrupting",
-        "Step 4/5 · Simulating hangup & saving long-horizon checkpoint…"
+        "Step 4/5 · Interrupting & saving long-horizon checkpoint…"
       );
       await mutate("hangup", {});
       await pause(360);
@@ -328,11 +395,12 @@ export function useDegen() {
       check();
 
       setGuide("5 / 5 · Confirming an internal demo booking");
+      const guideSlot = stateRef.current?.slots[0] ?? "Thu 4:00 PM";
       emitLive(
         "booking",
-        "Step 5/5 · Checking Thu 4:00 PM capacity gate & saving internal booking…"
+        `Step 5/5 · Checking ${guideSlot} capacity gate & saving internal booking…`
       );
-      await mutate("book", { slot: "Thu 4:00 PM", confirmed: true });
+      await mutate("book", { slot: guideSlot, confirmed: true });
       emitLive(
         "completed",
         "Guided flow complete · Voice, memory, recovery & booking persisted",
@@ -342,7 +410,7 @@ export function useDegen() {
       setGuide(
         "Complete · Voice-ready, remembered and recovered. Explore the saved trace."
       );
-      toast.success("Guided sample flow complete.");
+      toast.success("Guided walkthrough complete — every answer was generated live.");
     } catch (e) {
       emitLive("idle", (e as Error).message);
       setGuide((e as Error).message);
@@ -373,6 +441,10 @@ export function useDegen() {
     send,
     preferences,
     book,
+    addCaller,
+    addKnowledge,
+    deleteKnowledge,
+    updateSlots,
     runGuide,
     stopGuide,
   };

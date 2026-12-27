@@ -1,26 +1,9 @@
-import type {
-  Caller,
-  KnowledgeRecord,
-  RagTelemetry,
-  Receipt,
-} from "@shared/degen";
-import { localReply } from "./domain";
-import {
-  buildCacheKey,
-  getRagCache,
-  postProcessReply,
-  setRagCache,
-} from "./rag";
+import type { Caller, KnowledgeRecord, RagTelemetry } from "@shared/degen";
 
 const MOSS_URL = "https://inference.moss.dev/v1/responses";
 const MODEL = "moss/fastlane-1";
 
 type MossEvent = { type?: string; delta?: unknown; response?: { error?: { message?: unknown } } };
-
-export interface ReplyResult {
-  text: string;
-  receipt: Receipt;
-}
 
 export type DeltaSink = (text: string) => void;
 
@@ -28,9 +11,8 @@ export function mossConfigured(): boolean {
   return Boolean(process.env.MOSS_PROJECT_ID && process.env.MOSS_PROJECT_KEY);
 }
 
-function safeProviderError(error: unknown): string {
-  const message = error instanceof Error ? error.message : "Moss request failed.";
-  return message.replace(/(Bearer\s+)[^\s]+/gi, "$1[redacted]").slice(0, 240);
+export function mossModel(): string {
+  return MODEL;
 }
 
 function parseTiming(value: string | null): number | null {
@@ -53,13 +35,20 @@ export function parseMossSseFrame(frame: string): MossEvent | null {
   }
 }
 
-async function streamMoss(
+/**
+ * Stream a reply from Moss Fastlane. TTFT is measured from dispatch to the
+ * first non-empty text delta; retrieval time comes only from the
+ * X-Moss-Retrieve-Ms header when Moss sends it. Throws on any provider
+ * failure so the agent can fall through to the live LLM explicitly.
+ */
+export async function streamMossReply(
   caller: Caller,
   input: string,
   sources: KnowledgeRecord[],
   onDelta: DeltaSink,
-  ragContext?: Omit<RagTelemetry, "postCheck" | "cacheHit">
-): Promise<ReplyResult> {
+  ragContext?: Omit<RagTelemetry, "postCheck" | "cacheHit">,
+  planSteps?: Array<{ tool: string; detail: string }>
+): Promise<{ text: string; ttftMs: number | null; retrievalMs: number | null }> {
   const projectId = process.env.MOSS_PROJECT_ID;
   const projectKey = process.env.MOSS_PROJECT_KEY;
   if (!projectId || !projectKey) throw new Error("Moss credentials are not configured.");
@@ -76,12 +65,14 @@ async function streamMoss(
     body: JSON.stringify({
       model: MODEL,
       stream: true,
-      instructions: "You are a careful admissions callback agent. Answer only from the supplied course-filtered context and caller memory. If the context does not answer the question, say that admissions must verify it; never invent fees, availability, bookings, or external delivery.",
+      instructions:
+        "You are Degen Drive, a careful admissions callback agent. Answer only from the supplied course-filtered context, tool plan and caller memory. If the context does not answer the question, say that admissions must verify it; never invent fees, availability, bookings, or external delivery. Keep replies short and spoken-style.",
       input: JSON.stringify({
         caller: { name: caller.name, course: caller.course, preferences: caller.preferences },
         structuredJoin: ragContext?.structuredJoin,
         subQueries: ragContext?.subQueries,
         recommendedAction: ragContext?.recommendedAction,
+        plan: planSteps ?? [],
         memory: caller.messages.slice(-8),
         context: sources,
         question: input,
@@ -107,7 +98,10 @@ async function streamMoss(
       onDelta(event.delta);
     }
     if (event.type === "response.failed" || event.type === "response.incomplete") {
-      providerError = typeof event.response?.error?.message === "string" ? event.response.error.message : "Moss stream ended before completion.";
+      providerError =
+        typeof event.response?.error?.message === "string"
+          ? event.response.error.message
+          : "Moss stream ended before completion.";
     }
   };
 
@@ -130,109 +124,5 @@ async function streamMoss(
 
   if (providerError) throw new Error(providerError);
   if (!text) throw new Error("Moss returned no text.");
-  const checked = postProcessReply(caller, text, sources);
-  return {
-    text: checked.text,
-    receipt: {
-      mode: "moss",
-      ttftMs,
-      retrievalMs,
-      processingMs: Math.max(0, performance.now() - dispatchAt - (retrievalMs ?? 0)),
-      intent: "grounded-response",
-      sources,
-      ...(ragContext
-        ? {
-            rag: {
-              ...ragContext,
-              cacheHit: false,
-              postCheck: checked.postCheck,
-            },
-          }
-        : {}),
-    },
-  };
-}
-
-export async function generateReply(
-  caller: Caller,
-  input: string,
-  sources: KnowledgeRecord[],
-  onDelta: DeltaSink,
-  localRetrievalMs: number | null = null,
-  ragContext?: Omit<RagTelemetry, "postCheck" | "cacheHit">
-): Promise<ReplyResult> {
-  const localStarted = performance.now();
-  const resumed = caller.messages.length > 0 && (caller.status === "interrupted" || caller.nextStep.toLowerCase().includes("resume"));
-  if (mossConfigured() && sources.length > 0) {
-    try {
-      return await streamMoss(caller, input, sources, onDelta, ragContext);
-    } catch (error) {
-      const checked = postProcessReply(
-        caller,
-        localReply(caller, input, sources, resumed),
-        sources
-      );
-      onDelta(checked.text);
-      return {
-        text: checked.text,
-        receipt: {
-          mode: "fallback",
-          ttftMs: null,
-          retrievalMs: localRetrievalMs,
-          processingMs: performance.now() - localStarted,
-          intent: "local-fallback",
-          sources,
-          ...(ragContext
-            ? {
-                rag: {
-                  ...ragContext,
-                  cacheHit: false,
-                  postCheck: checked.postCheck,
-                },
-              }
-            : {}),
-          error: `Moss unavailable; deterministic local fallback used (${safeProviderError(error)}).`,
-        },
-      };
-    }
-  }
-
-  const wantsBookAction = /book|reserve|confirm|hold/i.test(input);
-  const cacheKey =
-    ragContext && sources.length > 0
-      ? buildCacheKey(
-          caller.course,
-          ragContext.subQueries,
-          sources.map(s => s.id),
-          caller.preferences,
-          resumed,
-          wantsBookAction
-        )
-      : null;
-  const cached = cacheKey ? getRagCache(cacheKey) : undefined;
-  const rawText = cached ?? localReply(caller, input, sources, resumed);
-  if (cacheKey && !cached) setRagCache(cacheKey, rawText);
-
-  const checked = postProcessReply(caller, rawText, sources);
-  onDelta(checked.text);
-  return {
-    text: checked.text,
-    receipt: {
-      mode: "local",
-      ttftMs: null,
-      retrievalMs: localRetrievalMs,
-      processingMs: performance.now() - localStarted,
-      intent: sources.length ? "grounded-response" : "escalation",
-      sources,
-      ...(ragContext
-        ? {
-            rag: {
-              ...ragContext,
-              cacheHit: Boolean(cached),
-              postCheck: checked.postCheck,
-            },
-          }
-        : {}),
-    },
-  };
+  return { text, ttftMs, retrievalMs };
 }

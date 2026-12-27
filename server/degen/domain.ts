@@ -122,7 +122,31 @@ export function createDemoWorkspace(): Workspace {
     bookings: [],
     trace: [],
     activity: [],
+    knowledge: [],
+    slots: [...DEGEN_SLOTS],
   };
+}
+
+/**
+ * Effective knowledge corpus for a workspace: user-added records (keyed by
+ * id, latest wins) layered over the seed corpus. Seed records are sample
+ * data only — anything the user adds in the Knowledge Base page is real
+ * runtime data retrieved by the agent on every turn.
+ */
+export function workspaceKnowledge(workspace: Workspace): KnowledgeRecord[] {
+  const byId = new Map<string, KnowledgeRecord>();
+  for (const record of DEGEN_KNOWLEDGE) byId.set(record.id, record);
+  for (const record of workspace.knowledge ?? []) byId.set(record.id, record);
+  return [...byId.values()];
+}
+
+export function workspaceSlots(workspace: Workspace): string[] {
+  const slots = (workspace.slots ?? []).map(s => s.trim()).filter(Boolean);
+  return slots.length ? [...new Set(slots)].slice(0, 8) : [...DEGEN_SLOTS];
+}
+
+export function isSeedRecordId(id: string): boolean {
+  return DEGEN_KNOWLEDGE.some(record => record.id === id);
 }
 
 export function getCaller(workspace: Workspace, callerId?: string | null): Caller {
@@ -163,7 +187,7 @@ export function courseKnowledge(course: Course, text: string): KnowledgeRecord[]
   return matches;
 }
 
-export function localReply(caller: Caller, text: string, sources: KnowledgeRecord[], resumed: boolean): string {
+export function localReply(caller: Caller, text: string, sources: KnowledgeRecord[], resumed: boolean, slots: string[] = [...DEGEN_SLOTS]): string {
   const lower = text.toLowerCase();
   const prefix = resumed ? "Welcome back. I’ve restored where we left off. " : "";
   if (!sources.length) {
@@ -175,7 +199,7 @@ export function localReply(caller: Caller, text: string, sources: KnowledgeRecor
     return `${prefix}${courseDetails.map(source => source.text).join(" ")} ${time && time !== "Not set" ? `I have your preferred callback time as ${time}.` : ""}`.trim();
   }
   if (/book|reserve|confirm|hold/.test(lower)) {
-    return `${prefix}I can prepare a demo hold for ${DEGEN_SLOTS[0]} or ${DEGEN_SLOTS[1]}. Please use the explicit confirmation action when you are ready; asking about a demo does not book it.`;
+    return `${prefix}I can prepare a demo hold for ${slots.join(" or ")}. Please use the explicit confirmation action when you are ready; asking about a demo does not book it.`;
   }
   return `${prefix}${sources.map(source => source.text).join(" ")}`;
 }
@@ -198,16 +222,39 @@ export function addMessage(caller: Caller, role: Message["role"], text: string, 
   return message;
 }
 
-export function runtimeFor(mossConfigured: boolean, persistence: "database" | "memory"): StateResponse["runtime"] {
-  return { mossConfigured, model: "moss/fastlane-1", persistence, telephony: false, calendar: false, whatsapp: false };
+export function runtimeFor(
+  mossConfigured: boolean,
+  persistence: "database" | "memory",
+  brainInfo?: { llmConfigured: boolean; brain: string; model: string }
+): StateResponse["runtime"] {
+  return {
+    mossConfigured,
+    llmConfigured: brainInfo?.llmConfigured ?? false,
+    brain: brainInfo?.brain ?? (mossConfigured ? "Moss Fastlane-1" : "Local rules (no model configured)"),
+    model: brainInfo?.model ?? "moss/fastlane-1",
+    persistence,
+    telephony: false,
+    calendar: false,
+    whatsapp: false,
+  };
 }
 
-export function toStateResponse(workspace: Workspace, persistence: "database" | "memory", mossConfigured: boolean): StateResponse {
-  return { ...workspace, knowledge: DEGEN_KNOWLEDGE, slots: [...DEGEN_SLOTS], runtime: runtimeFor(mossConfigured, persistence) };
+export function toStateResponse(
+  workspace: Workspace,
+  persistence: "database" | "memory",
+  mossConfigured: boolean,
+  brainInfo?: { llmConfigured: boolean; brain: string; model: string }
+): StateResponse {
+  return {
+    ...workspace,
+    knowledge: workspaceKnowledge(workspace),
+    slots: workspaceSlots(workspace),
+    runtime: runtimeFor(mossConfigured, persistence, brainInfo),
+  };
 }
 
-export function isAllowedSlot(slot: string): boolean {
-  return (DEGEN_SLOTS as readonly string[]).includes(slot);
+export function isAllowedSlot(workspace: Workspace, slot: string): boolean {
+  return workspaceSlots(workspace).includes(slot);
 }
 
 export function newBooking(workspace: Workspace, caller: Caller, slot: string): Booking {

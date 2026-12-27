@@ -195,14 +195,16 @@ export default function Home() {
           <ChevronRight size={11} />
           <span className="crumb">{title}</span>
           <div className="topbar-right">
-            <Badge tone={state?.runtime.mossConfigured ? "cyan" : ""}>
+            <Badge tone={state?.runtime.mossConfigured || state?.runtime.llmConfigured ? "lime" : "coral"}>
               <span className="status-dot" />
               {state?.runtime.mossConfigured
-                ? "Moss configured"
-                : "Local demo mode"}
+                ? "Moss Fastlane live"
+                : state?.runtime.llmConfigured
+                  ? `Live agent · ${state.runtime.model}`
+                  : "Local fallback only"}
             </Badge>
             <span className="topbar-label" style={{ fontSize: 10 }}>
-              Synthetic data
+              Sample + your data
             </span>
             <Link
               className="icon-button"
@@ -259,7 +261,7 @@ export default function Home() {
                     onOpen={id => void openCaller(id)}
                   />
                 ) : path === "/knowledge" ? (
-                  <Knowledge state={state} onSource={setSource} />
+                  <Knowledge state={state} onSource={setSource} agent={agent} />
                 ) : path === "/activity" ? (
                   <ActivityPage state={state} />
                 ) : path === "/evidence" ? (
@@ -371,7 +373,7 @@ export default function Home() {
           <DialogHeader>
             <DialogTitle className="dialog-title">{source?.title}</DialogTitle>
             <DialogDescription className="dialog-description">
-              {source?.source} · Synthetic institute record
+              {source?.source} · {source?.id.startsWith("custom-") ? "Your workspace record" : "Sample record"}
             </DialogDescription>
           </DialogHeader>
           <p className="source-body">{source?.text}</p>
@@ -383,9 +385,9 @@ export default function Home() {
             ))}
           </div>
           <p className="subtle-caption">
-            This is a seed record, not a real institute’s official document. In
-            local mode the lookup uses these records; live Moss retrieval must
-            be seeded with current data.
+            {source?.id.startsWith("custom-")
+              ? "This record was added in your workspace and is retrieved live on every turn."
+              : "This is a labelled sample seed record, not a real institute document. Records you add in Knowledge are retrieved live; in Moss mode the named Moss index must contain current data."}
           </p>
         </DialogContent>
       </Dialog>
