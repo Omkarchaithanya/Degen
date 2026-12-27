@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/readme-hero.png" alt="Degen Drive — the admissions callback agent that remembers the next step" width="100%">
+  <img src="docs/assets/readme-hero.svg" alt="Degen Drive — the admissions callback agent that remembers the next step" width="100%">
 </p>
 
 <h1 align="center">Degen Drive</h1>
@@ -10,16 +10,10 @@
 </p>
 
 <p align="center">
-  <a href="#quickstart"><img alt="Quickstart" src="https://img.shields.io/badge/quickstart-2_min-blue?style=for-the-badge"></a>
-  <a href="https://github.com/Omkarchaithanya/Degen/actions"><img alt="CI" src="https://img.shields.io/badge/tests-136_passing-brightgreen?style=for-the-badge"></a>
-  <a href="#live-agent-brain"><img alt="Live agent" src="https://img.shields.io/badge/agent-live_LLM_tool--use-lime?style=for-the-badge"></a>
-  <a href="#configuration"><img alt="Moss ready" src="https://img.shields.io/badge/moss-fastlane_ready-cyan?style=for-the-badge"></a>
-</p>
-
-<p align="center">
   <a href="#why-degen-drive">Why</a> ·
   <a href="#see-it-in-30-seconds">Demo</a> ·
   <a href="#quickstart">Quickstart</a> ·
+  <a href="#system-architecture">Architecture</a> ·
   <a href="#live-agent-brain">Live brain</a> ·
   <a href="#api-at-a-glance">API</a> ·
   <a href="#configuration">Config</a> ·
@@ -95,23 +89,17 @@ pnpm start    # production server
 
 > The default test suite is hermetic: the external LLM service is isolated and the labelled local fallback is asserted. A separate opt-in live test proves the real planner/tool path when credentials exist — and is never presented as Moss TTFT proof.
 
+## System architecture
+
+![Degen Drive system architecture: React client, Express API with live agent brain and hybrid RAG, Drizzle/MySQL workspace store, policy-gated booking, external adapters off](docs/assets/architecture.svg)
+
+Three lanes, one rule: the client never touches data directly, and the model never writes anything without a gate. The browser talks only to the Express API; the agent brain plans and answers; MySQL persists the workspace; booking writes wait for explicit confirmation; telephony, calendar, and WhatsApp adapters are deliberately **off** and never claimed.
+
 ## Live agent brain
 
 No canned templates in normal operation. Each turn runs three stages:
 
-```mermaid
-flowchart LR
-    A[Caller turn] --> B[Hybrid RAG<br/>course-filtered retrieval]
-    B --> C{Live planner<br/>model tool-calling}
-    C -->|retrieve_knowledge| D[(Workspace knowledge<br/>seed + your records)]
-    C -->|check_demo_slots| E[(Live booking state)]
-    C -->|escalate_to_admissions| F[Human counselor flag]
-    D --> G[Answer generation<br/>facts from tools only]
-    E --> G
-    G --> H[Post-processing guardrails]
-    H --> I[SSE stream + receipt<br/>brain · plan · sources · timings]
-    I --> J[(Persisted conversation<br/>+ caller memory + trace)]
-```
+![One live turn: ask → retrieve → plan → answer → receipt, with retrieve_knowledge and check_demo_slots tools, and escalate_to_admissions when no grounded record exists](docs/assets/turn-flow.svg)
 
 **Provider order per turn:**
 

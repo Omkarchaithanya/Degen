@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="452" viewBox="0 0 1600 452" role="img" aria-label="One live agent turn, step by step">
+  <defs>
+    <marker id="arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#8b95a3"/>
+    </marker>
+  </defs>
+  <rect width="1600" height="452" fill="#101215"/>
+  <text x="60" y="58" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="34" font-weight="700" fill="#f2f4f7">One live turn, step by step</text>
+  <text x="60" y="92" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="20" fill="#8b95a3">The model plans · tools run server-side · the reply is written from tool results only · everything is receipted</text>
+
+  <g font-family="Segoe UI, Helvetica, Arial, sans-serif">
+    <rect x="40" y="140" width="250" height="150" rx="16" fill="#191c20" stroke="#2c3138" stroke-width="2"/>
+    <text x="165" y="182" text-anchor="middle" font-size="18" fill="#d5f86b" font-weight="700">1 · ASK</text>
+    <text x="165" y="218" text-anchor="middle" font-size="21" font-weight="700" fill="#f2f4f7">Caller message</text>
+    <text x="165" y="248" text-anchor="middle" font-size="16" fill="#a7b0bd">Typed or spoken ·</text>
+    <text x="165" y="270" text-anchor="middle" font-size="16" fill="#a7b0bd">any wording</text>
+
+    <rect x="330" y="140" width="250" height="150" rx="16" fill="#191c20" stroke="#2c3138" stroke-width="2"/>
+    <text x="455" y="182" text-anchor="middle" font-size="18" fill="#85d9e7" font-weight="700">2 · RETRIEVE</text>
+    <text x="455" y="218" text-anchor="middle" font-size="21" font-weight="700" fill="#f2f4f7">Hybrid RAG</text>
+    <text x="455" y="248" text-anchor="middle" font-size="16" fill="#a7b0bd">Course-filtered records</text>
+    <text x="455" y="270" text-anchor="middle" font-size="16" fill="#a7b0bd">+ caller memory</text>
+
+    <rect x="620" y="140" width="250" height="150" rx="16" fill="#1d2126" stroke="#d5f86b" stroke-width="2.5"/>
+    <text x="745" y="182" text-anchor="middle" font-size="18" fill="#d5f86b" font-weight="700">3 · PLAN</text>
+    <text x="745" y="218" text-anchor="middle" font-size="21" font-weight="700" fill="#f2f4f7">Live planner</text>
+    <text x="745" y="248" text-anchor="middle" font-size="16" fill="#cfd6df">Model picks tools:</text>
+    <text x="745" y="270" text-anchor="middle" font-size="15" fill="#a7b0bd">retrieve · slots · escalate</text>
+
+    <rect x="910" y="140" width="250" height="150" rx="16" fill="#191c20" stroke="#2c3138" stroke-width="2"/>
+    <text x="1035" y="182" text-anchor="middle" font-size="18" fill="#b9a5f9" font-weight="700">4 · ANSWER</text>
+    <text x="1035" y="218" text-anchor="middle" font-size="21" font-weight="700" fill="#f2f4f7">Model reply</text>
+    <text x="1035" y="248" text-anchor="middle" font-size="16" fill="#a7b0bd">From tool results only</text>
+    <text x="1035" y="270" text-anchor="middle" font-size="16" fill="#a7b0bd">+ guardrail checks</text>
+
+    <rect x="1200" y="140" width="250" height="150" rx="16" fill="#191c20" stroke="#2c3138" stroke-width="2"/>
+    <text x="1325" y="182" text-anchor="middle" font-size="18" fill="#d5f86b" font-weight="700">5 · RECEIPT</text>
+    <text x="1325" y="218" text-anchor="middle" font-size="21" font-weight="700" fill="#f2f4f7">Stream + save</text>
+    <text x="1325" y="248" text-anchor="middle" font-size="16" fill="#a7b0bd">Brain · plan · sources</text>
+    <text x="1325" y="270" text-anchor="middle" font-size="16" fill="#a7b0bd">timings · persisted</text>
+  </g>
+  <g stroke="#8b95a3" stroke-width="3">
+    <line x1="290" y1="215" x2="322" y2="215" marker-end="url(#arr2)"/>
+    <line x1="580" y1="215" x2="612" y2="215" marker-end="url(#arr2)"/>
+    <line x1="870" y1="215" x2="902" y2="215" marker-end="url(#arr2)"/>
+    <line x1="1160" y1="215" x2="1192" y2="215" marker-end="url(#arr2)"/>
+  </g>
+  <!-- branches under planner -->
+  <rect x="560" y="325" width="420" height="80" rx="12" fill="#191c20" stroke="#2c3138" stroke-width="2"/>
+  <text x="770" y="372" text-anchor="middle" font-family="Consolas, Menlo, monospace" font-size="17" fill="#85d9e7">retrieve_knowledge → check_demo_slots</text>
+  <rect x="1020" y="325" width="420" height="80" rx="12" fill="#191c20" stroke="#ff9e9e" stroke-width="2"/>
+  <text x="1230" y="358" text-anchor="middle" font-family="Consolas, Menlo, monospace" font-size="17" fill="#ffb3b3">no grounded record</text>
+  <text x="1230" y="384" text-anchor="middle" font-family="Consolas, Menlo, monospace" font-size="17" fill="#ffb3b3">→ escalate_to_admissions</text>
+  <line x1="745" y1="290" x2="745" y2="317" stroke="#8b95a3" stroke-width="2.5" marker-end="url(#arr2)"/>
+  <line x1="1035" y1="290" x2="1150" y2="317" stroke="#8b95a3" stroke-width="2.5" marker-end="url(#arr2)"/>
+  <text x="60" y="435" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="18" fill="#8b95a3">Booking never happens from chat — only the explicit Confirm gate writes it.</text>
+</svg>

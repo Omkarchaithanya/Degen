@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="780" viewBox="0 0 1600 780" role="img" aria-label="Degen Drive system architecture">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#8b95a3"/>
+    </marker>
+    <marker id="arrL" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#d5f86b"/>
+    </marker>
+  </defs>
+  <rect width="1600" height="780" fill="#101215"/>
+  <text x="60" y="58" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="34" font-weight="700" fill="#f2f4f7">System architecture</text>
+  <text x="60" y="92" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="20" fill="#8b95a3">React client → Express API → live agent brain → MySQL workspace · every turn receipted</text>
+
+  <!-- Lane labels -->
+  <text x="60" y="150" font-family="Consolas, Menlo, monospace" font-size="18" fill="#d5f86b">CLIENT · React 19 + TypeScript</text>
+  <text x="60" y="360" font-family="Consolas, Menlo, monospace" font-size="18" fill="#85d9e7">SERVER · Express + SSE</text>
+  <text x="60" y="560" font-family="Consolas, Menlo, monospace" font-size="18" fill="#b9a5f9">DATA · Drizzle + MySQL</text>
+
+  <!-- Client boxes -->
+  <g font-family="Segoe UI, Helvetica, Arial, sans-serif">
+    <rect x="60" y="168" width="330" height="96" rx="14" fill="#191c20" stroke="#2c3138" stroke-width="2"/>
+    <text x="86" y="206" font-size="22" font-weight="700" fill="#f2f4f7">Callback workspace</text>
+    <text x="86" y="234" font-size="17" fill="#a7b0bd">Transcript · voice orb · composer</text>
+    <text x="86" y="256" font-size="17" fill="#a7b0bd">Particle agent · agent plan</text>
+
+    <rect x="430" y="168" width="330" height="96" rx="14" fill="#191c20" stroke="#2c3138" stroke-width="2"/>
+    <text x="456" y="206" font-size="22" font-weight="700" fill="#f2f4f7">Caller memory</text>
+    <text x="456" y="234" font-size="17" fill="#a7b0bd">Preferences · course · budget</text>
+    <text x="456" y="256" font-size="17" fill="#a7b0bd">Add your own callers</text>
+
+    <rect x="800" y="168" width="330" height="96" rx="14" fill="#191c20" stroke="#2c3138" stroke-width="2"/>
+    <text x="826" y="206" font-size="22" font-weight="700" fill="#f2f4f7">Knowledge base</text>
+    <text x="826" y="234" font-size="17" fill="#a7b0bd">Add / remove records · slots</text>
+    <text x="826" y="256" font-size="17" fill="#a7b0bd">RAG inspector sandbox</text>
+
+    <rect x="1170" y="168" width="370" height="96" rx="14" fill="#191c20" stroke="#2c3138" stroke-width="2"/>
+    <text x="1196" y="206" font-size="22" font-weight="700" fill="#f2f4f7">Evidence &amp; pipeline</text>
+    <text x="1196" y="234" font-size="17" fill="#a7b0bd">Live execution pipeline</text>
+    <text x="1196" y="256" font-size="17" fill="#a7b0bd">Exportable latency receipts</text>
+  </g>
+
+  <!-- Server boxes -->
+  <g font-family="Segoe UI, Helvetica, Arial, sans-serif">
+    <rect x="60" y="378" width="450" height="130" rx="14" fill="#191c20" stroke="#2c3138" stroke-width="2"/>
+    <text x="86" y="416" font-size="22" font-weight="700" fill="#f2f4f7">REST + SSE router</text>
+    <text x="86" y="444" font-size="17" fill="#a7b0bd">/state · /callback · /turn · /book</text>
+    <text x="86" y="466" font-size="17" fill="#a7b0bd">/callers · /knowledge · /slots</text>
+    <text x="86" y="488" font-size="17" fill="#a7b0bd">Session-scoped · serialized writes</text>
+
+    <rect x="550" y="378" width="500" height="130" rx="14" fill="#1d2126" stroke="#d5f86b" stroke-width="2.5"/>
+    <text x="576" y="416" font-size="22" font-weight="700" fill="#d5f86b">Live agent brain</text>
+    <text x="576" y="444" font-size="17" fill="#cfd6df">Planner (tool-calling) → executor → answer</text>
+    <text x="576" y="466" font-size="17" fill="#cfd6df">Moss Fastlane · built-in LLM · labelled local</text>
+    <text x="576" y="488" font-size="17" fill="#a7b0bd">Post-processing guardrails on every reply</text>
+
+    <rect x="1090" y="378" width="450" height="130" rx="14" fill="#191c20" stroke="#2c3138" stroke-width="2"/>
+    <text x="1116" y="416" font-size="22" font-weight="700" fill="#f2f4f7">Hybrid RAG engine</text>
+    <text x="1116" y="444" font-size="17" fill="#a7b0bd">Query decomposition · course pre-filter</text>
+    <text x="1116" y="466" font-size="17" fill="#a7b0bd">Lexical + trigram scoring · budget join</text>
+    <text x="1116" y="488" font-size="17" fill="#a7b0bd">Unknown topic → escalate, never guess</text>
+  </g>
+
+  <!-- Data boxes -->
+  <g font-family="Segoe UI, Helvetica, Arial, sans-serif">
+    <rect x="60" y="578" width="450" height="120" rx="14" fill="#191c20" stroke="#2c3138" stroke-width="2"/>
+    <text x="86" y="616" font-size="22" font-weight="700" fill="#f2f4f7">MySQL workspace store</text>
+    <text x="86" y="644" font-size="17" fill="#a7b0bd">Callers · transcripts · preferences</text>
+    <text x="86" y="666" font-size="17" fill="#a7b0bd">Bookings · trace · activity</text>
+    <text x="86" y="688" font-size="17" fill="#a7b0bd">Knowledge records · demo slots</text>
+
+    <rect x="550" y="578" width="500" height="120" rx="14" fill="#191c20" stroke="#2c3138" stroke-width="2"/>
+    <text x="576" y="616" font-size="22" font-weight="700" fill="#f2f4f7">Policy gate — booking</text>
+    <text x="576" y="644" font-size="17" fill="#a7b0bd">Explicit confirmation required</text>
+    <text x="576" y="666" font-size="17" fill="#a7b0bd">Idempotent · capacity-checked</text>
+    <text x="576" y="688" font-size="17" fill="#a7b0bd">Internal record + message draft only</text>
+
+    <rect x="1090" y="578" width="450" height="120" rx="14" fill="#191c20" stroke="#2c3138" stroke-width="2"/>
+    <text x="1116" y="616" font-size="22" font-weight="700" fill="#f2f4f7">External adapters — off</text>
+    <text x="1116" y="644" font-size="17" fill="#a7b0bd">Telephony · calendar · WhatsApp</text>
+    <text x="1116" y="666" font-size="17" fill="#a7b0bd">Not connected · never claimed</text>
+    <text x="1116" y="688" font-size="17" fill="#a7b0bd">Browser voice only (HTTPS)</text>
+  </g>
+
+  <!-- arrows client -> server -->
+  <line x1="360" y1="264" x2="360" y2="370" stroke="#8b95a3" stroke-width="2.5" marker-end="url(#arr)"/>
+  <line x1="500" y1="264" x2="500" y2="370" stroke="#8b95a3" stroke-width="2.5" marker-end="url(#arr)"/>
+  <line x1="900" y1="264" x2="900" y2="370" stroke="#8b95a3" stroke-width="2.5" marker-end="url(#arr)"/>
+  <line x1="1355" y1="264" x2="1315" y2="370" stroke="#8b95a3" stroke-width="2.5" marker-end="url(#arr)"/>
+  <text x="530" y="322" font-family="Consolas, Menlo, monospace" font-size="16" fill="#85d9e7">SSE: stage → delta → complete</text>
+  <!-- server internal -->
+  <line x1="510" y1="443" x2="542" y2="443" stroke="#d5f86b" stroke-width="2.5" marker-end="url(#arrL)"/>
+  <line x1="1090" y1="443" x2="1058" y2="443" stroke="#85d9e7" stroke-width="2.5" marker-end="url(#arr)"/>
+  <!-- server -> data -->
+  <line x1="420" y1="508" x2="420" y2="570" stroke="#8b95a3" stroke-width="2.5" marker-end="url(#arr)"/>
+  <line x1="800" y1="508" x2="800" y2="570" stroke="#d5f86b" stroke-width="2.5" marker-end="url(#arrL)"/>
+  <line x1="1315" y1="508" x2="1315" y2="570" stroke="#8b95a3" stroke-width="2.5" marker-end="url(#arr)"/>
+</svg>
