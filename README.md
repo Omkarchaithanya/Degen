@@ -99,7 +99,7 @@ Three lanes, one rule: the client never touches data directly, and the model nev
 
 No canned templates in normal operation. Each turn runs three stages:
 
-![One live turn: ask → retrieve → plan → answer → receipt, with retrieve_knowledge and check_demo_slots tools, and escalate_to_admissions when no grounded record exists](docs/assets/turn-flow.svg)
+![Animated diagram of one live turn: a packet travels ask → retrieve → plan → answer → receipt, each stage lighting up in turn; after planning it drops to the retrieve_knowledge and check_demo_slots tools, or to escalate_to_admissions when no grounded record exists](docs/assets/turn-flow.svg)
 
 **Provider order per turn:**
 
