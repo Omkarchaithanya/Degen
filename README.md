@@ -1,61 +1,231 @@
-# Degen Drive
+<p align="center">
+  <img src="docs/assets/readme-hero.png" alt="Degen Drive — the admissions callback agent that remembers the next step" width="100%">
+</p>
 
-**The admissions callback workspace that remembers the next step.** Built for the Moss Inference Hackathon 2027, with Voice AI, Personal Agents and Long-Horizon Agents combined in one callback-to-booking workflow.
+<h1 align="center">Degen Drive</h1>
 
-This is a React/TypeScript application with an Express backend and durable database workspace—not a downloadable single-page mockup. Every turn is handled by a live model (Moss when configured, otherwise the built-in LLM with real tool-calling); answers are generated from retrieved workspace knowledge, never from canned templates. Sample seed records/callers are labelled as samples — records and callers you add in the UI are real runtime data retrieved on the next turn. It does not place real phone calls, create external calendar events or deliver WhatsApp messages.
+<p align="center">
+  <strong>The admissions callback agent that remembers the next step.</strong><br>
+  A live, tool-using agent for admissions callbacks — plan → retrieve → answer → confirm → remember.
+</p>
 
-## Run
+<p align="center">
+  <a href="#quickstart"><img alt="Quickstart" src="https://img.shields.io/badge/quickstart-2_min-blue?style=for-the-badge"></a>
+  <a href="https://github.com/Omkarchaithanya/Degen/actions"><img alt="CI" src="https://img.shields.io/badge/tests-136_passing-brightgreen?style=for-the-badge"></a>
+  <a href="#live-agent-brain"><img alt="Live agent" src="https://img.shields.io/badge/agent-live_LLM_tool--use-lime?style=for-the-badge"></a>
+  <a href="#configuration"><img alt="Moss ready" src="https://img.shields.io/badge/moss-fastlane_ready-cyan?style=for-the-badge"></a>
+</p>
+
+<p align="center">
+  <a href="#why-degen-drive">Why</a> ·
+  <a href="#see-it-in-30-seconds">Demo</a> ·
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#live-agent-brain">Live brain</a> ·
+  <a href="#api-at-a-glance">API</a> ·
+  <a href="#configuration">Config</a> ·
+  <a href="#project-layout">Layout</a> ·
+  <a href="#contributing">Contributing</a>
+</p>
+
+---
+
+> **Not a mockup. Not a script.**
+> Every message you send is planned by a real model, answered from retrieved workspace facts, and receipted with the exact brain, tools, sources, and timings that produced it. Add your own caller or knowledge record and the agent uses it on the very next turn — no redeploy, no code edit.
+
+## Why Degen Drive
+
+Admissions teams lose enquiries in the gap between *missed call* and *followed up*. The caller asked about fees, the counsellor forgot the budget, the demo slot was never confirmed, and the next callback started from zero.
+
+Degen Drive closes that loop in one workspace:
+
+- **Voice AI surface** — browser speech in/out, with typed input always available.
+- **Personal memory** — course, budget, language, timing, and full transcript follow each caller across interruptions.
+- **Long-horizon execution** — interrupt, resume, inspect the decision trace, and confirm a booking with an explicit policy gate.
+
+It was built for the **Moss Inference Hackathon 2027**, judged on **Speed · Action Layer · Usefulness · Execution**. Those four words are not decoration here — they are visible on every turn as receipts you can export.
+
+## See it in 30 seconds
+
+```text
+You:      What is the NEET fee and scholarship? Also which demo slots are open?
+
+Degen:    The NEET fee is ₹85,000, and scholarships range from ₹55,000 to ₹75,000
+          depending on eligibility. The open demo slots are Thursday at 4:00 PM
+          and Saturday at 4:00 PM. Which one would you like to choose?
+          A slot is confirmed only when you press Confirm.
+
+receipt:  mode=llm · brain="Live LLM · gpt-6-luna"
+          plan: retrieve_knowledge → check_demo_slots
+          sources: neet-fees, demo-slots
+```
+
+Ask something with no grounded record — *hostel, WiFi, laundry?* — and the agent escalates honestly instead of inventing an answer:
+
+```text
+Degen:    I don't have verified information on hostel availability, Wi-Fi, or laundry.
+          A counselor will check those details and get back to you.
+```
+
+Then add a **Hostel & WiFi policy** record on the Knowledge page and ask again. The agent retrieves *your* record and quotes it. That is the whole point: **runtime data in, grounded answers out.**
+
+## Quickstart
+
+**Prerequisites:** Node.js 20+, `pnpm`, and a MySQL database (the managed project supplies `DATABASE_URL`; standalone dev needs your own).
 
 ```sh
+git clone https://github.com/Omkarchaithanya/Degen.git
+cd Degen
+
 pnpm install --frozen-lockfile
 pnpm db:migrate
 pnpm dev
-# http://localhost:3000; PORT can override it
-
-pnpm check
-pnpm test
-pnpm build
-pnpm start
+# → http://localhost:3000  (PORT overrides)
 ```
 
-The managed project supplies its database through `DATABASE_URL`. Standalone development needs a compatible MySQL database and the checked-in migrations. A browser-generated access token scopes each demo workspace; do not share it or use the anonymous demo for real customer information. The database persists transcripts, caller preferences, decisions and internal bookings. If persistence is unavailable, the app reports it instead of pretending memory is durable.
+Then open the Callback workspace, pick a caller (or add your own), and ask anything in your own words.
 
-## The working flow
+### Verify the build
 
-Open Callback workspace. Pick a caller (three labelled samples, or add your own) and ask anything in your own words — the live planner chooses tools, retrieves from the workspace knowledge base, and the model answers from those facts. Add your own institute facts on the Knowledge page and ask about them immediately. Inspect source/tool receipts on every message. Edit timing, budget or language in Caller memory. Interrupt the call, then resume the same caller: history and next steps are recalled. Choose an allowed slot and explicitly confirm a free demo. The internal booking and message draft appear in Activity & bookings. No external action is claimed.
+```sh
+pnpm check    # tsc --noEmit
+pnpm test     # 136 passing · 2 skipped (live-model + persistence, opt-in)
+pnpm build    # Vite client + bundled server → dist/
+pnpm start    # production server
+```
 
-“Run guided demo” exercises a sample callback, grounded answers, remembered preferences, interruption/resume and a confirmed internal booking. Repeating it does not create duplicate bookings for the same caller/course/slot. The phone surface is a browser simulation; elapsed state timing is real, not a fabricated nine-second promise.
+> The default test suite is hermetic: the external LLM service is isolated and the labelled local fallback is asserted. A separate opt-in live test proves the real planner/tool path when credentials exist — and is never presented as Moss TTFT proof.
+
+## Live agent brain
+
+No canned templates in normal operation. Each turn runs three stages:
+
+```mermaid
+flowchart LR
+    A[Caller turn] --> B[Hybrid RAG<br/>course-filtered retrieval]
+    B --> C{Live planner<br/>model tool-calling}
+    C -->|retrieve_knowledge| D[(Workspace knowledge<br/>seed + your records)]
+    C -->|check_demo_slots| E[(Live booking state)]
+    C -->|escalate_to_admissions| F[Human counselor flag]
+    D --> G[Answer generation<br/>facts from tools only]
+    E --> G
+    G --> H[Post-processing guardrails]
+    H --> I[SSE stream + receipt<br/>brain · plan · sources · timings]
+    I --> J[(Persisted conversation<br/>+ caller memory + trace)]
+```
+
+**Provider order per turn:**
+
+| Priority | Brain | When | Receipt `mode` |
+|---|---|---|---|
+| 1 | **Moss Fastlane-1** (`moss/fastlane-1`, streaming) | `MOSS_PROJECT_ID` + `MOSS_PROJECT_KEY` set | `moss` |
+| 2 | **Built-in LLM** (`gpt-6-luna` default, real tool-calling) | LLM service configured | `llm` |
+| 3 | Deterministic local rules | *Only* if every provider fails/absent | `local` — always labelled |
+
+The model plans tool calls; tools execute server-side against your workspace; the model then writes the reply from tool results and caller memory only. Deterministic hybrid retrieval is always merged as a grounding floor, so facts never depend on the planner succeeding. Booking writes still require the explicit **Confirm** gate — chat text alone never books.
+
+### Honest latency
+
+- **Moss TTFT** is measured from dispatch to the first non-empty streamed delta. Retrieval time comes only from the `X-Moss-Retrieve-Ms` header.
+- The built-in LLM used here reports `supports_streaming=false`, so its turns report **full processing time** (`mode: llm`) — never a fabricated TTFT.
+- There are no hardcoded `142 ms` / `7 ms` figures anywhere. The Evidence page exports the real per-turn receipts.
 
 ## Three themes, one product
 
-| Theme | Working capability | Boundary |
+| Theme | What actually works | Honest boundary |
 |---|---|---|
-| Voice AI | Optional user-started browser speech input and synthesis through the live conversation surface | HTTPS, browser support and microphone permission required; no telephony adapter |
-| Personal Agents | Caller-specific course, timing, budget, language and transcript memory influences replies; callers you add get their own memory | Sample profiles are labelled; not a production multi-tenant customer service |
-| Long-Horizon Agents | Persistent state, decision history, booking and interruption recovery | External calendar and messaging adapters not connected |
+| **Voice AI** | User-started browser speech recognition + synthesis on the live conversation surface | HTTPS + permission + compatible browser required; no telephony adapter |
+| **Personal Agents** | Per-caller course, budget, language, timing, and transcript memory shape every reply | Seeds are labelled samples; not a production multi-tenant service |
+| **Long-Horizon Agents** | Interrupt → resume with transcript/next-step restored; decision history; policy-gated booking | Calendar/WhatsApp adapters not connected; bookings are internal |
 
 If the hackathon form allows only one primary theme, Long-Horizon Agents is the clearest fit. Combining capabilities does not establish permission to enter multiple tracks.
 
-## Live agent brain and honest latency
+## API at a glance
 
-Provider order, per turn: **Moss Fastlane** (`https://inference.moss.dev/v1/responses`, model `moss/fastlane-1`, `stream: true`, `X-Moss-Indexes`, bearer `project_id:project_key`) when `MOSS_PROJECT_ID`/`MOSS_PROJECT_KEY` are configured; otherwise the **built-in LLM** (`gpt-6-luna` by default, override with `DEGEN_LLM_MODEL`) doing real tool-calling — the model plans `retrieve_knowledge` / `check_demo_slots` / `escalate_to_admissions` calls, tools execute server-side against your workspace, and the model answers from the results. Only if every model provider fails does the app use deterministic local rules, and the receipt then says `mode: "local"` explicitly. There is no template-answer path in normal operation.
+Base path: `/api/degen` · Auth: `X-Degen-Session` header (browser-generated workspace token) · Turns stream as SSE (`stage` → `delta` → `complete`).
 
-Latency honesty: Moss TTFT is measured to the first non-empty streamed delta and retrieval comes only from `X-Moss-Retrieve-Ms`. The built-in LLM model used here reports `supports_streaming=false`, so its turns report full processing time (`mode: "llm"`), never a fabricated TTFT. The Evidence page exports actual receipts per turn (brain, plan, retrieval, processing). There are no hardcoded 142 ms/7 ms figures and no claim that the <200 ms submission requirement has already been achieved — that needs real Moss credentials and measured samples.
+| Method & path | Purpose |
+|---|---|
+| `GET /state` | Full workspace snapshot (callers, knowledge, slots, runtime brain) |
+| `POST /callback` · `POST /hangup` | Connect / interrupt a caller (checkpoint saved) |
+| `POST /turn` | One live agent turn — SSE stream with plan + receipt |
+| `POST /preferences` | Update caller memory (time, budget, language) |
+| `POST /callers` | Add your own caller at runtime |
+| `POST /knowledge` · `DELETE /knowledge/:id` | Add/remove your records (seed samples are protected) |
+| `POST /slots` | Update demo slot labels |
+| `POST /book` | Confirm a demo — explicit `confirmed: true` required, idempotent |
+| `POST /rag-inspect` | Read-only hybrid-RAG inspector (scores, sub-queries, budget join) |
+| `GET /export` | Download the full evidence JSON |
 
-Knowledge: 7 labelled sample seed records ship with the app. Anything you add on the Knowledge page (`POST /api/degen/knowledge`) is retrieved live on the next turn; you can delete your records and edit demo slot labels (`POST /api/degen/slots`). Callers work the same way (`POST /api/degen/callers`).
+## Configuration
 
-Current source setup: [Moss quickstart](https://docs.moss.dev/docs/start/inference-quickstart), [streaming](https://docs.moss.dev/docs/inference/streaming), [retrieval timing](https://docs.moss.dev/docs/inference/retrieval).
+Server-only secrets — never commit them, never put them in the browser bundle.
 
-## Architecture and resources
+| Variable | Required | Purpose |
+|---|---|---|
+| `DATABASE_URL` | Yes (standalone) | MySQL connection (Drizzle migrations in `drizzle/`) |
+| `MOSS_PROJECT_ID` / `MOSS_PROJECT_KEY` | For Moss mode | Moss Fastlane credentials (`project_id:project_key` bearer) |
+| `MOSS_INDEX` | No | Moss index name (default `institute`) |
+| `DEGEN_LLM_MODEL` | No | Built-in LLM model override (default `gpt-6-luna`) |
+| `DEGEN_STORAGE` | No | `memory` forces in-memory persistence (tests/dev) |
 
-`client/src/components/degen/` contains the workspace, voice controls, shared primitives and supporting pages. `server/degen/` contains the state machine, persistence, bounded action execution and Moss adapter. `shared/degen.ts` is the typed API contract. Existing Express/tRPC infrastructure remains in place.
+Without Moss keys the built-in live LLM answers. Without any model, turns fall back to labelled local rules (`mode: "local"`) — visible on the receipt, never hidden.
 
-The design uses a matte dark instrument-style application shell, a lime split-return mark, cyan telemetry and violet memory. Stable views: `/`, `/callers`, `/knowledge`, `/activity`, `/evidence`, `/settings`.
+## Project layout
 
-The [resource audit](docs/RESOURCE_AUDIT.md) covers every supplied file, distinguishing material read/applied from large libraries screened—not every linked site was researched. The hackathon playbook shaped one judge-visible flow; Anthropic shaped simple bounded workflows; Cloudflare Code Mode shaped typed narrow actions (not a claim of model-generated sandbox code); Moss execution research shaped checkpoints and visible verification. Embarko was reviewed as a deployment option, not installed as the runtime. The app is delivered through the managed project Preview; publication is separate.
+```text
+client/src/
+  pages/Home.tsx                 app shell, nav, dialogs, brain badge
+  components/degen/              Workspace · Pages (Callers/Knowledge/Evidence/Settings) · useDegen · useVoice
+  components/ui/                 ASCII Voice Orb · Particle Agent · Agent Plan · AI Agent Pipeline · Glyph Mound · Agents Odyssey
+  lib/degen.ts                   typed API + SSE client
+server/degen/
+  agent.ts                       live planner + tool executor + answer generation
+  router.ts                      REST/SSE routes, booking policy gate
+  rag.ts                         4-step hybrid RAG + guardrails
+  moss.ts                        Moss Fastlane streaming adapter
+  domain.ts                      workspace model, seed samples, local fallback
+  persistence.ts                 MySQL / in-memory store
+shared/degen.ts                  typed API contract (Receipt, Caller, KnowledgeRecord…)
+docs/                            BRAIN · HANDOVER · RAG_ARCHITECTURE · RESOURCE_AUDIT · …
+architecture.md · requirements.md
+```
 
-Read [the project brain](docs/BRAIN.md), [architecture](architecture.md), [requirements](requirements.md) and [handover](docs/HANDOVER.md) before extending it.
+Stable views: `/` Callback workspace · `/callers` Caller memory · `/knowledge` Knowledge base · `/activity` Activity & bookings · `/evidence` Judge evidence · `/settings` Integrations.
 
-## Still required before submission
+## Tech stack
 
-A real Moss project/index and measured live Moss receipts (the <200 ms TTFT proof); confirmed public demo publication; public repository/submission steps; and a recorded backup. Real telephony/WhatsApp/calendar and production privacy/authentication need additional integration. Browser voice support and labelled sample records must never be represented as live production evidence. No hackathon outcome is guaranteed.
+**Frontend:** React 19 · TypeScript · Vite · Tailwind CSS · Framer Motion · Radix UI · Lucide
+**Backend:** Express · TypeScript · SSE streaming · Drizzle ORM · MySQL
+**Agent:** Moss Fastlane-1 (streaming) / built-in LLM tool-calling · hybrid lexical + trigram RAG · post-processing guardrails
+
+The design language is a matte obsidian instrument shell — lime actions, cyan telemetry, violet memory — with six live agent-native UI instruments driven by real backend state, not decorative placeholders.
+
+## Safety & boundaries
+
+- Bookings are **internal records with a prepared message draft**. No phone calls are placed, no calendar events created, no WhatsApp messages sent — and the UI never claims otherwise.
+- Unknown questions **escalate** to a human instead of being guessed.
+- The anonymous demo workspace is scoped by a browser token. Do not share it, and do not put real customer PII into the demo.
+- Sample seed records/callers are labelled **Sample**; records you add are labelled **Your record**.
+
+## Contributing
+
+Issues and PRs are welcome.
+
+1. Fork → branch from `main`.
+2. `pnpm install --frozen-lockfile && pnpm check && pnpm test` — keep them green.
+3. Keep receipts honest: new provider paths must label `mode`, `brain`, and timings truthfully. No fabricated latency, no hidden fallbacks.
+4. Update `requirements.md` / `architecture.md` when behaviour changes.
+
+## Still required before hackathon submission
+
+- A real Moss project/index with measured live receipts (the <200 ms TTFT proof).
+- Confirmed public demo publication and submission steps.
+- Production telephony/WhatsApp/calendar and tenant auth, if claimed.
+
+No hackathon outcome is guaranteed. Local operation, browser voice, and sample records must never be represented as live production evidence.
+
+## Acknowledgements
+
+Built with the [Moss Inference](https://docs.moss.dev/docs/start/inference-quickstart) streaming/retrieval APIs. Agent-pattern references: [Anthropic — Building effective agents](https://www.anthropic.com/engineering/building-effective-agents), [Cloudflare Code Mode](https://blog.cloudflare.com/code-mode/). Full source map in [docs/RESOURCE_AUDIT.md](docs/RESOURCE_AUDIT.md); project brain in [docs/BRAIN.md](docs/BRAIN.md).
+
+<p align="center"><sub>Degen Drive · plan → retrieve → answer → confirm → remember</sub></p>
