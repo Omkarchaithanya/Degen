@@ -6,43 +6,34 @@ import type {
   Workspace,
 } from "@shared/degen";
 import { invokeLLM, type Message, type Tool } from "../_core/llm";
-import { localReply } from "./domain";
+import { localReply, REFUSAL_TEXT } from "./domain";
 import { mossConfigured, streamMossReply } from "./moss";
-import { postProcessReply } from "./rag";
+import {
+  buildCacheKey,
+  getRagCache,
+  postProcessReply,
+  setRagCache,
+} from "./rag";
 
 /**
  * Live agent brain for Degen Drive.
  *
- * Every turn is handled by an actual model call — there is no template
- * answer path in normal operation:
- *   1. Planner (LLM tool-calling): the model chooses which bounded tools to
- *      run for this turn (retrieve knowledge, check slots, escalate).
- *   2. Executor: tools run server-side against the caller's own workspace
- *      knowledge and live booking state. Tool results are fed back to the
- *      model as tool messages.
- *   3. Answer: the model writes the caller-facing reply from the tool
- *      results, caller memory and retrieved records only.
- *
- * Provider order (fastest hackathon path first):
- *   - Moss Fastlane (streaming, <200ms TTFT target) when MOSS_PROJECT_ID /
- *     MOSS_PROJECT_KEY are configured. Moss answers directly from the
- *     retrieved context; the deterministic planner still runs so the trace
- *     shows real tool selection.
- *   - Built-in LLM via the Manus service API (gpt-6-luna) with real
- *     tool-calling when Moss is not configured.
- *   - Deterministic local rules ONLY if every model provider fails. The
- *     receipt labels this `mode: "local"` so it can never be mistaken for a
- *     live model answer.
- *
- * Booking is never executed from chat text: the planner may propose a
- * booking, but the actual write still requires the explicit confirmation
- * action on POST /api/degen/book (policy gate in the router).
+ * Provider order:
+ *   1. Moss Fastlane-1 (streaming, <200ms TTFT target) when MOSS_PROJECT_ID /
+ *      MOSS_PROJECT_KEY are configured. One Moss request per user turn with
+ *      colocated index retrieval and Moss-native server-side tools
+ *      (check_demo_slots, escalate_to_admissions). No pre-Moss LLM planner.
+ *   2. Built-in LLM (gpt-6-luna) only when Moss is not configured or throws.
+ *   3. Deterministic local rules ONLY when every model provider fails/absent,
+ *      labelled `mode: "local"`.
  */
 
 export type DeltaSink = (text: string) => void;
+export type ReplaceSink = (text: string) => void;
 
 export interface AgentTurnInput {
   workspace: Workspace;
+  workspaceScope?: string;
   caller: Caller;
   /** Full workspace knowledge corpus (seed + user-added records). */
   knowledge: KnowledgeRecord[];
@@ -50,12 +41,16 @@ export interface AgentTurnInput {
   history: Caller["messages"];
   sources: KnowledgeRecord[];
   localRetrievalMs: number | null;
+  requestStartedAt?: number;
   ragContext?: Omit<RagTelemetry, "postCheck" | "cacheHit">;
-  /** Server-side retrieval tool the planner/executor may call. */
+  /** Server-side retrieval tool (used only in non-Moss fallback paths). */
   retrieve: (query: string) => KnowledgeRecord[];
   /** Server-side slot capacity tool. */
   checkSlots: () => { slots: string[]; booked: boolean; seatNote: string };
+  /** Durable escalation recorder. */
+  escalate?: (reason: string) => { escalationId: string; status: string };
   onTool?: (tool: string, detail: string) => void;
+  onReplace?: ReplaceSink;
 }
 
 export interface AgentPlanStep {
@@ -126,7 +121,7 @@ function systemPrompt(caller: Caller, input: AgentTurnInput): string {
     `Caller: ${caller.name}, course ${caller.course}. Saved preferences — preferred time: ${caller.preferences.time || "not set"}, budget: ${caller.preferences.budget || "not set"}, language: ${caller.preferences.language || "English"}.`,
     "Rules you must follow:",
     "- Use retrieve_knowledge before stating any fee, timing, policy or slot fact. Never invent figures.",
-    "- Answer only from tool results and the caller memory given to you. If nothing retrieved answers the question, call escalate_to_admissions and tell the caller a counselor will verify it.",
+    `- Answer only from tool results and the caller memory given to you. Quote the source title. If nothing retrieved answers the question, call escalate_to_admissions and say: "${REFUSAL_TEXT}"`,
     "- Asking about a demo never books it. You may offer a slot and explain that confirmation happens via the explicit Confirm action; never claim a booking is confirmed and never claim a message was sent.",
     "- Keep replies short, warm and spoken-style (2-4 sentences unless the caller asked for details). No markdown tables.",
     `- Next-step guidance from the workflow router: ${input.ragContext?.recommendedAction ?? "confirm the caller's decision"}.`,
@@ -173,22 +168,17 @@ function runTool(
   }
   if (name === "escalate_to_admissions") {
     const reason = typeof args.reason === "string" ? args.reason : "Ungrounded question";
-    const detail = `escalate_to_admissions("${reason}")`;
+    const esc = input.escalate?.(reason) ?? { escalationId: "esc-local", status: "open" };
+    const detail = `escalate_to_admissions("${reason}") → ${esc.escalationId}`;
     input.onTool?.("escalate_to_admissions", detail);
     return {
-      content: "Escalation recorded. Tell the caller the admissions team will verify and follow up.",
+      content: `Escalation ${esc.escalationId} recorded. Tell the caller the admissions team will verify and follow up.`,
       step: { tool: "escalate_to_admissions", detail },
     };
   }
   return { content: `Unknown tool ${name}.`, step: { tool: name, detail: `Unknown tool ${name} blocked` } };
 }
 
-/**
- * Planner pass: the live LLM picks tools for this turn. Returns the executed
- * plan. Falls back to the deterministic retrieval sources when the planner
- * model is unavailable (Moss path / offline), so grounding never depends on
- * the planner succeeding.
- */
 async function planWithLLM(input: AgentTurnInput): Promise<PlannedTurn> {
   const collected = new Map<string, KnowledgeRecord>();
   const steps: AgentPlanStep[] = [];
@@ -212,12 +202,6 @@ async function planWithLLM(input: AgentTurnInput): Promise<PlannedTurn> {
     const toolCalls = message?.tool_calls ?? [];
     if (!toolCalls.length) break;
 
-    // Forward the model's tool calls verbatim. The shared Message type has
-    // no tool_calls field, so this is a deliberate, contained cast: the
-    // helper's normalizeMessage drops unknown fields for non-tool roles,
-    // and tool results below carry tool_call_id. If the proxy echoes the
-    // assistant tool_calls back it is harmless; grounding never depends on
-    // it because the deterministic retrieval floor is always merged in.
     const assistantMsg: Record<string, unknown> = {
       role: "assistant",
       content: typeof message.content === "string" ? message.content : "",
@@ -245,7 +229,6 @@ async function planWithLLM(input: AgentTurnInput): Promise<PlannedTurn> {
     }
   }
 
-  // Always include the deterministic retrieval as grounding floor.
   for (const source of input.sources) collected.set(source.id, source);
   return { steps, sources: [...collected.values()], escalated };
 }
@@ -260,7 +243,8 @@ function deterministicPlan(input: AgentTurnInput): PlannedTurn {
     steps.push({ tool: "retrieve_knowledge", detail });
     input.onTool?.("retrieve_knowledge", detail);
   } else {
-    const detail = "No grounded record matched; escalation required";
+    const esc = input.escalate?.("No grounded record matched") ?? { escalationId: "esc-local", status: "open" };
+    const detail = `No grounded record matched; escalation ${esc.escalationId} recorded`;
     steps.push({ tool: "escalate_to_admissions", detail });
     input.onTool?.("escalate_to_admissions", detail);
   }
@@ -279,7 +263,7 @@ async function answerWithLLM(
   plan: PlannedTurn,
   onDelta: DeltaSink,
   dispatchAt: number
-): Promise<{ text: string; ttftMs: number | null }> {
+): Promise<{ text: string; processingMs: number }> {
   const messages: Message[] = [
     { role: "system", content: systemPrompt(input.caller, input) },
     ...historyMessages(input.caller),
@@ -305,57 +289,219 @@ async function answerWithLLM(
   const raw = result.choices?.[0]?.message?.content;
   const text = typeof raw === "string" ? raw.trim() : "";
   if (!text) throw new Error("Live LLM returned no text.");
-  // gpt-6-luna reports supports_streaming=false, so this is NOT token TTFT:
-  // it is dispatch-to-complete-answer latency. Receipts label it as such
-  // (mode "llm", processingMs); only Moss emits a true TTFT.
-  const ttftMs = Math.max(0, performance.now() - dispatchAt);
+  const processingMs = Math.max(0, performance.now() - dispatchAt);
   onDelta(text);
-  return { text, ttftMs };
+  return { text, processingMs };
 }
 
-/**
- * Main entry: run planner + executor, then generate the reply with the best
- * available live brain. Deterministic local rules are used only when every
- * model provider fails, and are labelled as such in the receipt.
- */
+function localFallbackReply(
+  input: AgentTurnInput,
+  plan: PlannedTurn,
+  resumed: boolean
+): { text: string; cacheHit: boolean } {
+  const question = input.history.at(-1)?.text ?? "";
+  const slots = input.checkSlots().slots;
+  const wantsBook = /book|reserve|confirm|hold/i.test(question);
+  const subQueries = input.ragContext?.subQueries ?? [];
+  const cacheKey = buildCacheKey(
+    input.caller.course,
+    subQueries,
+    plan.sources.map(s => s.id),
+    input.caller.preferences,
+    resumed,
+    wantsBook,
+    `${input.workspaceScope ?? "default"}:${input.knowledge.length}:${slots.join(",")}`
+  );
+  const cached = getRagCache(cacheKey);
+  if (cached !== undefined) {
+    return { text: cached, cacheHit: true };
+  }
+  const text = localReply(input.caller, question, plan.sources, resumed, slots);
+  setRagCache(cacheKey, text);
+  return { text, cacheHit: false };
+}
+
 export async function generateAgentReply(
   input: AgentTurnInput,
   onDelta: DeltaSink
 ): Promise<{ text: string; receipt: Receipt; plan: AgentPlanStep[] }> {
   const { caller, sources } = input;
   const dispatchAt = performance.now();
+  const requestStart = input.requestStartedAt ?? dispatchAt;
+  const question = input.history.at(-1)?.text ?? "";
   const resumed =
     caller.messages.length > 1 &&
     (caller.status === "interrupted" || caller.nextStep.toLowerCase().includes("resume"));
 
   const finish = (
     mode: Receipt["mode"],
-    text: string,
+    rawText: string,
     ttftMs: number | null,
+    providerTtftMs: number | null,
+    retrievalMs: number | null,
     plan: PlannedTurn,
-    error?: string
+    options: {
+      cacheHit?: boolean;
+      chunkId?: string | null;
+      error?: string;
+      streamedAlready?: boolean;
+    } = {}
   ) => {
-    const checked = postProcessReply(caller, text, plan.sources.length ? plan.sources : sources);
+    const usedSources = plan.sources.length ? plan.sources : sources;
+    const checked = postProcessReply(caller, rawText, usedSources, input.knowledge);
+    let finalText = checked.text;
+
+    if (!checked.postCheck.passed) {
+      finalText = REFUSAL_TEXT;
+      if (!plan.escalated) {
+        const esc = input.escalate?.(checked.postCheck.notes.join("; ") || "Post-check refusal") ?? { escalationId: "esc-local", status: "open" };
+        plan.steps.push({
+          tool: "escalate_to_admissions",
+          detail: `escalate_to_admissions("Guardrail refusal") → ${esc.escalationId}`,
+        });
+        plan.escalated = true;
+      }
+      if (options.streamedAlready) {
+        input.onReplace?.(finalText);
+      }
+    }
+
+    const toolName =
+      plan.steps[0]?.tool ??
+      (usedSources.length > 0 ? "moss_index_retrieve" : "escalate_to_admissions");
+    const chunkId = options.chunkId ?? usedSources[0]?.id ?? null;
+
+    const receipt: Receipt = {
+      mode,
+      brain:
+        mode === "moss"
+          ? "Moss Fastlane-1"
+          : mode === "llm"
+            ? `Live LLM · ${LLM_MODEL}`
+            : "Local rules (fallback)",
+      ttftMs,
+      providerTtftMs,
+      retrievalMs,
+      processingMs: Math.max(0, performance.now() - requestStart),
+      intent: usedSources.length && checked.postCheck.passed ? "grounded-response" : "escalation",
+      toolName,
+      chunkId,
+      sources: usedSources,
+      ...(input.ragContext
+        ? {
+            rag: {
+              ...input.ragContext,
+              cacheHit: options.cacheHit ?? false,
+              postCheck: checked.postCheck,
+            },
+          }
+        : {}),
+      ...(options.error ? { error: options.error } : {}),
+    };
+
+    console.info(
+      JSON.stringify({
+        event: "degen_turn_receipt",
+        ttft_ms: receipt.ttftMs !== null ? Number(receipt.ttftMs.toFixed(1)) : null,
+        retrieval_ms: receipt.retrievalMs !== null ? Number(receipt.retrievalMs.toFixed(1)) : null,
+        tool: receipt.toolName ?? null,
+        chunk_id: receipt.chunkId ?? null,
+        mode: receipt.mode,
+      })
+    );
+
     return {
-      text: checked.text,
-      receipt: {
-        mode,
-        brain: activeBrainLabel(),
-        ttftMs,
-        retrievalMs: input.localRetrievalMs,
-        processingMs: Math.max(0, performance.now() - dispatchAt),
-        intent: plan.sources.length ? "grounded-response" : "escalation",
-        sources: plan.sources.length ? plan.sources : sources,
-        ...(input.ragContext
-          ? { rag: { ...input.ragContext, cacheHit: false, postCheck: checked.postCheck } }
-          : {}),
-        ...(error ? { error } : {}),
-      } satisfies Receipt,
+      text: finalText,
+      receipt,
       plan: plan.steps,
     };
   };
 
-  // 1) Live planner (real tool selection) when the LLM service is available.
+  // 1) Moss Fastlane-1 hot path: NO pre-Moss LLM planner, NO pre-Moss local search.
+  //    One Moss request per user turn; first token streams immediately.
+  if (mossConfigured()) {
+    let userTtftMs: number | null = null;
+    let mossStreamed = false;
+    const mossPlan: PlannedTurn = { steps: [], sources: [], escalated: false };
+
+    try {
+      const moss = await streamMossReply(
+        caller,
+        question,
+        delta => {
+          if (userTtftMs === null) {
+            userTtftMs = Math.max(0, performance.now() - requestStart);
+          }
+          mossStreamed = true;
+          onDelta(delta);
+        },
+        {
+          checkSlots: input.checkSlots,
+          escalate: reason => {
+            mossPlan.escalated = true;
+            return input.escalate?.(reason) ?? { escalationId: "esc-local", status: "open" };
+          },
+          onTool: input.onTool,
+        }
+      );
+
+      mossPlan.steps.push(...moss.steps);
+      if (moss.chunkId) {
+        const matched = input.knowledge.find(
+          k => k.id === moss.chunkId || k.title === moss.chunkId
+        );
+        if (matched) mossPlan.sources.push(matched);
+      }
+      // If Moss did not return a chunk header/annotation, only run local fallback
+      // when Moss explicitly returned a refusal or had no retrieved hits.
+      if (mossPlan.sources.length === 0 && !moss.text.includes(REFUSAL_TEXT)) {
+        const fallbackSources = input.retrieve(question);
+        mossPlan.sources.push(...fallbackSources);
+      }
+
+      return finish("moss", moss.text, userTtftMs, moss.providerTtftMs, moss.retrievalMs, mossPlan, {
+        chunkId: moss.chunkId ?? mossPlan.sources[0]?.id ?? null,
+        streamedAlready: mossStreamed,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Moss request failed.";
+      // Moss failed: run fallback retrieval + planner/LLM/local and replace any partial Moss stream.
+      const fallbackSources = input.sources.length ? input.sources : input.retrieve(question);
+      const fallbackInput: AgentTurnInput = { ...input, sources: fallbackSources };
+      const plan = deterministicPlan(fallbackInput);
+
+      if (llmConfigured()) {
+        try {
+          const answered = await answerWithLLM(
+            fallbackInput,
+            plan,
+            text => {
+              if (mossStreamed) input.onReplace?.(text);
+              else onDelta(text);
+            },
+            dispatchAt
+          );
+          return finish("llm", answered.text, null, null, input.localRetrievalMs, plan, {
+            error: `Moss unavailable (${message}); live LLM answered instead.`,
+            streamedAlready: true,
+          });
+        } catch {
+          // Fall through to local fallback below.
+        }
+      }
+
+      const local = localFallbackReply(fallbackInput, plan, resumed);
+      if (mossStreamed) input.onReplace?.(local.text);
+      else onDelta(local.text);
+      return finish("local", local.text, null, null, input.localRetrievalMs, plan, {
+        cacheHit: local.cacheHit,
+        error: `Moss unavailable; deterministic local fallback used (${message}).`,
+        streamedAlready: true,
+      });
+    }
+  }
+
+  // 2) Built-in LLM path (when Moss is not configured).
   let plan: PlannedTurn | null = null;
   let plannerError: string | undefined;
   if (llmConfigured()) {
@@ -367,38 +513,31 @@ export async function generateAgentReply(
   }
   if (!plan) plan = deterministicPlan(input);
 
-  // 2) Answer generation. Moss first (hackathon speed path), then live LLM.
-  if (mossConfigured() && plan.sources.length > 0) {
-    try {
-      const moss = await streamMossReply(caller, input.history.at(-1)?.text ?? "", plan.sources, onDelta, input.ragContext, plan.steps);
-      return finish("moss", moss.text, moss.ttftMs, plan);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Moss request failed.";
-      try {
-        const answered = await answerWithLLM(input, plan, onDelta, dispatchAt);
-        return finish("llm", answered.text, answered.ttftMs, plan, `Moss unavailable (${message}); live LLM answered instead.`);
-      } catch {
-        const text = localReply(caller, input.history.at(-1)?.text ?? "", plan.sources, resumed, input.checkSlots().slots);
-        onDelta(text);
-        return finish("local", text, null, plan, `Moss and live LLM unavailable; deterministic local fallback used (${message}).`);
-      }
-    }
-  }
-
   if (llmConfigured()) {
     try {
       const answered = await answerWithLLM(input, plan, onDelta, dispatchAt);
-      return finish("llm", answered.text, answered.ttftMs, plan, plannerError ? `Planner fallback used (${plannerError}).` : undefined);
+      return finish("llm", answered.text, null, null, input.localRetrievalMs, plan, {
+        error: plannerError ? `Planner fallback used (${plannerError}).` : undefined,
+        streamedAlready: true,
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Live LLM request failed.";
-      const text = localReply(caller, input.history.at(-1)?.text ?? "", plan.sources, resumed, input.checkSlots().slots);
-      onDelta(text);
-      return finish("local", text, null, plan, `Live LLM unavailable; deterministic local fallback used (${message}).`);
+      const local = localFallbackReply(input, plan, resumed);
+      onDelta(local.text);
+      return finish("local", local.text, null, null, input.localRetrievalMs, plan, {
+        cacheHit: local.cacheHit,
+        error: `Live LLM unavailable; deterministic local fallback used (${message}).`,
+        streamedAlready: true,
+      });
     }
   }
 
   // 3) No model configured at all: honest, labelled local fallback.
-  const text = localReply(caller, input.history.at(-1)?.text ?? "", plan.sources, resumed, input.checkSlots().slots);
-  onDelta(text);
-  return finish("local", text, null, plan, "No live model configured (add Moss keys or the built-in LLM); deterministic local fallback used.");
+  const local = localFallbackReply(input, plan, resumed);
+  onDelta(local.text);
+  return finish("local", local.text, null, null, input.localRetrievalMs, plan, {
+    cacheHit: local.cacheHit,
+    error: "No live model configured (add Moss keys or the built-in LLM); deterministic local fallback used.",
+    streamedAlready: true,
+  });
 }

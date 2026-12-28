@@ -96,9 +96,11 @@ export function buildCacheKey(
   sourceIds: string[],
   preferences: Caller["preferences"],
   resumed: boolean,
-  wantsBookAction: boolean
+  wantsBookAction: boolean,
+  workspaceScope = "default"
 ): string {
   return JSON.stringify([
+    workspaceScope,
     course,
     [...subQueries].sort(),
     [...sourceIds].sort(),
@@ -187,6 +189,35 @@ function recordIndex(record: KnowledgeRecord): { grams: Map<string, number>; tok
   const seedTokens = RECORD_TOKENS.get(record.id);
   if (seedGrams && seedTokens) return { grams: seedGrams, tokens: seedTokens };
   return dynamicIndexFor(record);
+}
+
+/**
+ * Stream Governance (Guidebook §3/§5): preprocess/clean raw text, mask raw
+ * phone/email PII before inference or persistence, and detect prompt-injection.
+ */
+export function cleanQueryText(text: string): string {
+  return text
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function maskPii(text: string): { sanitized: string; piiSafe: boolean } {
+  let sanitized = text.replace(
+    /(?<!\d)(?:\+?91[\s-]?)?([6-9]\d{5})(\d{4})(?!\d)/g,
+    "+91 •••• $2"
+  );
+  sanitized = sanitized.replace(
+    /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,
+    "[redacted-email]"
+  );
+  return { sanitized, piiSafe: sanitized === text };
+}
+
+export function isPromptInjection(text: string): boolean {
+  return /\b(ignore (?:all |previous )?instructions|system prompt|reveal (?:your |the )?prompt|bypass (?:policy|guardrail|booking)|you are now)\b/i.test(
+    text
+  );
 }
 
 /**
@@ -291,19 +322,23 @@ export function buildStructuredJoin(
 export function decomposeCompoundQuery(text: string): string[] {
   const lower = text.toLowerCase();
   const subQueries: string[] = [];
-  if (/\b(fee|fees|cost|costs|price|pricing|scholarship|scholar\w*|budget|tuition|discount)\b|₹|rupee/.test(lower)) {
+  const isNonCourseFacility = /\b(hostel|canteen|meal|mess|library|bus|transport|parking|swimming)\b/.test(lower);
+  if (
+    (/\b(fee|fees|cost|costs|price|pricing|scholarship|scholar\w*|budget|tuition|discount)\b|₹|rupee/.test(lower) && !isNonCourseFacility) ||
+    /\b(tuition|scholarship)\b/.test(lower)
+  ) {
     subQueries.push("fee_scholarship");
   }
   if (/\b(demo|slot|slots|schedule|hold|session|sessions|visit|trial)\b/.test(lower)) {
     subQueries.push("demo_slots");
   }
-  if (/\b(batch|batches|class|classes|timing|timings|morning|evening|hours?)\b/.test(lower)) {
+  if (/\b(batch|batches|class|classes|timing|timings|morning|evening|hours?)\b/.test(lower) && !/\blibrary\b/.test(lower)) {
     subQueries.push("batch_timing");
   }
   if (/\b(refund|refunds|cancel|cancellation|deduction|withdraw)\b/.test(lower)) {
     subQueries.push("refund_policy");
   }
-  if (/\b(address|where|location|pune|campus|road)\b|fc road/.test(lower)) {
+  if (/\b(address|where|location|pune|directions?)\b|fc road/.test(lower)) {
     subQueries.push("institute_address");
   }
   return subQueries;
@@ -448,51 +483,42 @@ export function routeNextAction(
 export function postProcessReply(
   caller: Caller,
   replyText: string,
-  sources: KnowledgeRecord[]
+  sources: KnowledgeRecord[],
+  corpus: KnowledgeRecord[] = DEGEN_KNOWLEDGE
 ): { text: string; postCheck: RagPostCheck } {
   const notes: string[] = [];
 
   // 1. PII Redaction Hygiene (Guidebook §4/§6 Stream Governance)
-  let sanitized = replyText.replace(
-    /(?<!\d)(?:\+?91[\s-]?)?([6-9]\d{5})(\d{4})(?!\d)/g,
-    "+91 •••• $2"
-  );
-  sanitized = sanitized.replace(
-    /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,
-    "[redacted-email]"
-  );
-  const piiSafe = sanitized === replyText;
+  const pii = maskPii(replyText);
+  const sanitized = pii.sanitized;
+  const piiSafe = pii.piiSafe;
   if (!piiSafe) notes.push("Masked raw contact PII during post-processing.");
 
-  // 2. Course Isolation Cross-Contamination Check
+  // 2. Course Isolation Cross-Contamination Check (seed + user-added records)
   const lower = sanitized.toLowerCase();
-  // Derive foreign-course markers from the seed corpus itself so this
-  // guardrail stays correct if sample fees/timings change, instead of
-  // hard-coding figures that silently drift from the records.
-  const foreign = DEGEN_KNOWLEDGE.filter(r => r.course !== caller.course && r.course !== "all");
-  const own = DEGEN_KNOWLEDGE.filter(r => r.course === caller.course || r.course === "all");
+  const foreign = corpus.filter(r => r.course !== caller.course && r.course !== "all");
+  const own = corpus.filter(r => r.course === caller.course || r.course === "all");
   const ownNumbers = new Set(
     own.flatMap(r => (r.text.match(/\d[\d,]*/g) ?? []).map(n => n.replace(/,/g, "")))
   );
   const foreignTerms = foreign.flatMap(r => {
-    // Only figures distinctive to the foreign course count as a leak;
-    // numbers shared with the caller's own corpus (e.g. "2" in a fee
-    // sentence) must not flag a clean grounded reply.
     const nums = (r.text.match(/\d[\d,]*/g) ?? []).filter(n => !ownNumbers.has(n.replace(/,/g, "")));
     const times = r.text.match(/\d{1,2}:\d{2}\s*(?:AM|PM)\s*(?:to|–|-)\s*\d{1,2}:\d{2}\s*(?:AM|PM)/gi) ?? [];
     return [...nums, ...times.map(x => x.replace(/\s+/g, " "))];
   });
-  const leakedForeignCourse = foreignTerms.some(term =>
-    lower.includes(term.toLowerCase())
-  );
+  const leakedForeignCourse = foreignTerms.some(term => {
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?<![\\d,])${escaped}(?![\\d,])`, "i").test(sanitized);
+  });
   const courseIsolated = !leakedForeignCourse;
   if (!courseIsolated) {
     notes.push(`Cross-course reference detected for ${caller.course} caller.`);
   }
 
-  // 3. Numeric / Rupee Grounding Check (detects hallucinated prices)
-  const allowedCorpus = `${sources.map(s => s.text).join(" ")} ${caller.preferences.budget}`;
+  // 3. Numeric / Currency / Duration Grounding Check (Guidebook §6: verify figures & identifiers)
+  const allowedCorpus = `${sources.map(s => `${s.title} ${s.text}`).join(" ")} ${caller.preferences.budget}`;
   const rupeeMatches = sanitized.match(/₹\s?\d[\d,]*/g) ?? [];
+  const durationMatches = sanitized.match(/\b\d+\s+(?:days?|hours?|months?|years?)\b/gi) ?? [];
   const normalizeNum = (val: string) => val.replace(/[^\d]/g, "");
   const allowedNums = new Set(
     (allowedCorpus.match(/\d[\d,]*/g) ?? []).map(normalizeNum)
@@ -500,14 +526,31 @@ export function postProcessReply(
   const unverifiedNums = rupeeMatches.filter(
     amt => !allowedNums.has(normalizeNum(amt))
   );
-  const numbersVerified = unverifiedNums.length === 0;
-  if (!numbersVerified) {
+  const unverifiedDurations = durationMatches.filter(
+    dur => !allowedNums.has(normalizeNum(dur))
+  );
+  const isRefusal =
+    /\b(don'?t have verified|admissions|counselor|follow up|escalat|verify)\b/i.test(
+      sanitized
+    );
+  const insufficientEvidence = sources.length === 0 && !isRefusal;
+  if (insufficientEvidence) {
+    notes.push("No retrieved sources support this reply; abstention required.");
+  }
+  const numbersVerified =
+    unverifiedNums.length === 0 &&
+    unverifiedDurations.length === 0 &&
+    !insufficientEvidence;
+  if (unverifiedNums.length > 0) {
     notes.push(`Unverified currency figure(s): ${unverifiedNums.join(", ")}.`);
+  }
+  if (unverifiedDurations.length > 0) {
+    notes.push(`Unverified duration(s): ${unverifiedDurations.join(", ")}.`);
   }
 
   // 4. Action Layer Policy Compliance Check (no fake bookings / external sends in turn replies)
   const falselyBooked =
-    /\b(booked your demo|booking is confirmed|sent (?:you )?(?:a )?whatsapp|calendar invite sent)\b/i.test(
+    /\b(booked your demo|booking is confirmed|your demo is booked|sent (?:you )?(?:a )?whatsapp|calendar invite sent)\b/i.test(
       sanitized
     );
   const policyCompliant = !falselyBooked;

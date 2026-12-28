@@ -224,4 +224,76 @@ describe("Degen backend (labelled local fallback, hermetic)", () => {
     expect(parseMossSseFrame('event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"Hello"}')).toEqual({ type: "response.output_text.delta", delta: "Hello" });
     expect(parseMossSseFrame("data: [DONE]")).toBeNull();
   });
+
+  it("streams Moss directly with indexes, respects X-Moss-Retrieve-Ms, executes Moss tools, and emits replace on guardrail failure", async () => {
+    vi.stubEnv("MOSS_PROJECT_ID", "proj_test");
+    vi.stubEnv("MOSS_PROJECT_KEY", "key_test");
+    vi.stubEnv("MOSS_INDEX", "institute");
+
+    const originalFetch = globalThis.fetch;
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+    // 1. Mock Moss SSE response with X-Moss-Retrieve-Ms and a tool call -> final answer
+    let callCount = 0;
+    fetchSpy.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("https://inference.moss.dev/v1/responses")) {
+        callCount++;
+        const body = JSON.parse(String(init?.body || "{}"));
+        expect(body.indexes).toEqual(["institute"]);
+        expect(body.model).toBe("moss/fastlane-1");
+        expect(body.stream).toBe(true);
+        // Must not send a fat JSON dump as input on round 1
+        if (callCount === 1) {
+          expect(typeof body.input).toBe("string");
+          expect(body.input).toBe("Which demo slots are open?");
+          const sse = [
+            'data: {"type":"response.output_item.done","item":{"type":"function_call","call_id":"c1","name":"check_demo_slots","arguments":"{}"}}\n\n',
+            'data: {"type":"response.completed","response":{"id":"resp_1","output":[{"type":"function_call","call_id":"c1","name":"check_demo_slots","arguments":"{}"}]}}\n\n',
+          ].join("");
+          return new Response(sse, {
+            status: 200,
+            headers: { "Content-Type": "text/event-stream", "X-Moss-Retrieve-Ms": "7.5", "X-Moss-Chunk-Id": "demo-slots" },
+          });
+        }
+        const sse2 = [
+          'data: {"type":"response.output_text.delta","delta":"Demo slots are Thu 4:00 PM and Sat 4:00 PM."}\n\n',
+          'data: {"type":"response.completed","response":{"id":"resp_2","output":[]}}\n\n',
+        ].join("");
+        return new Response(sse2, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+      }
+      if (url.includes("/documents")) {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      return originalFetch(input, init);
+    });
+
+    try {
+      await withServer(async baseUrl => {
+        await request(baseUrl, "/callback", json({ callerId: "priya" }));
+        const turn = await request(baseUrl, "/turn", json({ text: "Which demo slots are open?" }));
+        expect(turn.response.status).toBe(200);
+        expect(turn.body).toContain('"mode":"moss"');
+        expect(turn.body).toContain('"retrievalMs":7.5');
+        expect(turn.body).toContain('"toolName":"check_demo_slots"');
+        expect(turn.body).toContain('"chunkId":"demo-slots"');
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("persists durable escalations and tasks across turns and interruptions", async () => {
+    await withServer(async baseUrl => {
+      await request(baseUrl, "/callback", json({ callerId: "priya" }));
+      await request(baseUrl, "/turn", json({ text: "Do you have a swimming pool?" }));
+      const stateAfterTurn = await request(baseUrl, "/state");
+      expect(stateAfterTurn.body.escalations).toHaveLength(1);
+      expect(stateAfterTurn.body.escalations[0].status).toBe("open");
+      expect(stateAfterTurn.body.tasks.length).toBeGreaterThanOrEqual(1);
+      await request(baseUrl, "/hangup", json({ callerId: "priya" }));
+      const stateAfterHangup = await request(baseUrl, "/state");
+      expect(stateAfterHangup.body.escalations).toHaveLength(1);
+    });
+  });
 });

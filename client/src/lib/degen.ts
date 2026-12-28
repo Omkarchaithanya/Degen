@@ -34,7 +34,8 @@ export interface TurnStageEvent {
 export async function streamTurn(
   text: string,
   onDelta: (delta: string) => void,
-  onStage?: (stage: TurnStageEvent) => void
+  onStage?: (stage: TurnStageEvent) => void,
+  onReplace?: (text: string) => void
 ): Promise<StreamComplete> {
   const response = await fetch("/api/degen/turn", {
     method: "POST",
@@ -66,6 +67,7 @@ export async function streamTurn(
         sourceCount: event.sourceCount,
       });
     if (event.type === "delta") onDelta(event.text);
+    if (event.type === "replace" && onReplace) onReplace(event.text);
     if (event.type === "complete")
       result = { state: event.state, message: event.message };
     if (event.type === "error")

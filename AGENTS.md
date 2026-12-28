@@ -2,7 +2,7 @@
 
 ## Source of truth
 
-The active project is `/home/ubuntu/degendrive`. Start with `requirements.md`, `architecture.md`, `shared/degen.ts`, and `docs/BRAIN.md`. Route behavior is in `server/degen/router.ts`; persistence is in `server/degen/persistence.ts`; Moss behavior is in `server/degen/moss.ts`; client behavior is in `client/src/components/degen` and `client/src/pages/Home.tsx`.
+Start with `.agents/rules/project-brain.md`, `.agents/skills/*/SKILL.md`, `requirements.md`, `architecture.md`, `shared/degen.ts`, and `docs/BRAIN.md`. Route behavior is in `server/degen/router.ts`; agent orchestration is in `server/degen/agent.ts`; persistence is in `server/degen/persistence.ts`; Moss behavior is in `server/degen/moss.ts`; RAG and guardrails are in `server/degen/rag.ts`; client behavior is in `client/src/components/degen` and `client/src/pages/Home.tsx`; 20-prompt evaluation is in `scripts/eval.ts`.
 
 ## Product boundary
 

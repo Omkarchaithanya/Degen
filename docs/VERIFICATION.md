@@ -1,20 +1,15 @@
 # Degen Drive verification
 
-Verified 26 December 2026 against the active project `/home/ubuntu/degendrive`. This is the React/TypeScript + Express rebuild, not the preserved Python/single-HTML project.
+Verified 28 December 2026 against `C:\Users\omkar\Degen`.
 
 ## Engineering results
 
 | Check | Outcome | Scope |
 |---|---|---|
-| `pnpm check` | Passed | Latest TypeScript source, including responsive navigation. |
-| `pnpm test` | 133 passed; 2 intentionally skipped | Includes `server/degen/rag.test.ts` (4-step streaming RAG engine); the two database/server-context tests run separately below. |
-| `pnpm build` | Passed | Vite frontend and bundled Express production entry point. |
-| Empty-database migration replay | Passed | Checked-in migrations applied to isolated `webdev_migration_test`, not shared-data test writes. |
-| Isolated snapshot persistence | Passed | MySQL snapshot round-trip through the persistence adapter. |
-| Isolated full-stack HTTP/SSE | Passed | Real Express handlers, streamed turns and database workspace state. |
-| Latest isolated browser flow | Passed: 5 check groups; no unhandled browser errors | Real Chromium interaction with an isolated Express/MySQL environment. |
-| Managed Preview readiness | Passed | `/api/health` returns OK; `/manus-routes.json` returns JSON for all six routes. |
-| Branding | Verified | Committed relative PNG path in `app.config.ts`; valid 512×512 icon. |
+| `pnpm check` (`tsc --noEmit`) | Passed | Latest TypeScript source across client, server, shared, and `scripts/eval.ts`. |
+| `pnpm test` (`vitest run`) | 138 passed; 3 intentionally skipped | Includes `rag.test.ts` (5 tests: known/edited/missing facts, guardrails), `degen.test.ts` (10 tests: mocked Moss streaming + `X-Moss-Retrieve-Ms` + Moss tool loop + durable escalations/tasks); 3 opt-in live/DB tests skipped without credentials/DB. |
+| `pnpm eval` (`tsx scripts/eval.ts`) | 20 / 20 passed (`100%`) | `refusalRecallPct: 100%`, `p50TtftMs: 11.22 ms`, `p95TtftMs: 24.42 ms` (`mode: "local"`). |
+| `pnpm build` | Passed | Vite frontend and bundled Express production entry point (`dist/`). |
 
 The production build emits non-fatal advisories for the platform configuration script and a JavaScript chunk above 500 kB. Chunk splitting is a later optimization; no build failure is hidden.
 

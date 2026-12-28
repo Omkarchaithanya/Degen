@@ -166,7 +166,11 @@ export function useDegen() {
             retrievalMs: stageEvent.retrievalMs,
             sourceCount: stageEvent.sourceCount,
           });
-        }
+        },
+        replacementText =>
+          setPending(previous =>
+            previous ? { ...previous, answer: replacementText } : previous
+          )
       );
       stateRef.current = result.state;
       setState(result.state);

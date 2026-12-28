@@ -125,6 +125,12 @@ export function Transcript({
                 {receipt.mode === "moss" ? "Moss retrieval" : "Hybrid RAG"}{" "}
                 {ms(receipt.retrievalMs)} ms
               </Badge>
+              <Badge tone="violet">
+                Tool: {receipt.toolName ?? "—"}
+              </Badge>
+              <Badge>
+                Chunk: {receipt.chunkId ?? "—"}
+              </Badge>
               <Badge>{receipt.intent}</Badge>
               {receipt.rag?.postCheck && (
                 <Badge tone={receipt.rag.postCheck.passed ? "lime" : "coral"}>
@@ -372,8 +378,8 @@ export default function Workspace({
           value={avg == null ? "—" : ms(avg)}
           unit="ms"
           note={
-            live.length
-              ? `${live.length} live turn${live.length === 1 ? "" : "s"} · goal <200 ms`
+            latest
+              ? `Retrieval ${ms(latest.retrievalMs)} ms · Tool ${latest.toolName ?? "—"} · Chunk ${latest.chunkId ?? "—"}`
               : "Not measured · add Moss credentials"
           }
           icon={<Zap size={14} />}

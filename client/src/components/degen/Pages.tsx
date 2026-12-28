@@ -765,6 +765,7 @@ export function Evidence({ state }: { state: StateResponse }) {
                   <th>Mode / intent</th>
                   <th>TTFT</th>
                   <th>Retrieval</th>
+                  <th>Tool / Chunk</th>
                   <th>Processing</th>
                   <th>Source</th>
                 </tr>
@@ -802,12 +803,18 @@ export function Evidence({ state }: { state: StateResponse }) {
                       </small>
                     </td>
                     <td>
-                      {ms(receipt.retrievalMs)} ms
+                      {receipt.retrievalMs == null ? "—" : `${ms(receipt.retrievalMs)} ms`}
                       <small>
                         {receipt.mode === "moss"
-                          ? "Moss timing header"
+                          ? receipt.retrievalMs != null
+                            ? "Moss timing header"
+                            : "Header absent"
                           : "Hybrid RAG lookup"}
                       </small>
+                    </td>
+                    <td>
+                      {receipt.toolName ?? "—"}
+                      <small>{receipt.chunkId ?? "no chunk"}</small>
                     </td>
                     <td>{ms(receipt.processingMs)} ms</td>
                     <td>

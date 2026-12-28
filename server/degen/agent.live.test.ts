@@ -34,6 +34,6 @@ describeLive("live agent (real LLM, opt-in)", () => {
     expect(result.receipt.brain).toContain("Live LLM");
     expect(result.text.length).toBeGreaterThan(10);
     expect(streamed).toContain(result.text.slice(0, 10));
-    expect(result.plan.length).toBeGreaterThanOrEqual(0);
+    expect(result.plan.length).toBeGreaterThan(0);
   }, 60_000);
 });

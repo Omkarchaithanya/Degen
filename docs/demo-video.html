@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Degen Drive — Cinematic Demo Video</title>
+  <style>
+    :root {
+      --bg: #0b0d10;
+      --panel: #15181d;
+      --border: #262b33;
+      --lime: #d5f86b;
+      --cyan: #85d9e7;
+      --violet: #b9a5f9;
+      --coral: #ff7b72;
+      --text: #f2f4f7;
+      --muted: #8b95a3;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      gap: 14px;
+    }
+    .stage {
+      width: 100%;
+      max-width: 1120px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65);
+    }
+    canvas {
+      width: 100%;
+      height: auto;
+      display: block;
+      background: #101215;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 16px;
+      border-top: 1px solid var(--border);
+      background: #101215;
+    }
+    .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    button {
+      background: #1c2027;
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: border-color 0.15s, transform 0.1s;
+    }
+    button:hover { border-color: var(--cyan); }
+    button.primary {
+      background: var(--lime);
+      color: #0e1114;
+      border-color: var(--lime);
+    }
+    button.export {
+      background: rgba(133, 217, 231, 0.14);
+      color: var(--cyan);
+      border-color: var(--cyan);
+    }
+    .chapters {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .chapters button.active {
+      border-color: var(--lime);
+      color: var(--lime);
+    }
+    .scrubber {
+      width: 100%;
+      height: 5px;
+      background: #1f242c;
+      cursor: pointer;
+      position: relative;
+    }
+    .scrubber-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--lime), var(--cyan), var(--violet));
+    }
+    .note {
+      font-size: 12px;
+      color: var(--muted);
+      max-width: 1120px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <canvas id="movie" width="1280" height="720"></canvas>
+    <div class="scrubber" id="scrubber"><div class="scrubber-fill" id="fill"></div></div>
+    <div class="controls">
+      <div class="btn-row">
+        <button class="primary" id="playBtn">Play Demo</button>
+        <button id="restartBtn">Restart</button>
+        <button id="voiceBtn">Narration: OFF</button>
+        <button class="export" id="exportBtn">Export .webm Video</button>
+      </div>
+      <div class="chapters" id="chapters"></div>
+    </div>
+  </div>
+  <p class="note">
+    Tip: Serve <code>docs/</code> or open via <code>pnpm dev</code> so local images load cleanly on <code>localhost</code>. Click <b>Export .webm Video</b> to record the full 48s cinematic demo directly to a downloadable video file.
+  </p>
+
+  <script>
+    const canvas = document.getElementById("movie");
+    const ctx = canvas.getContext("2d");
+    const W = 1280, H = 720;
+    const TOTAL_DURATION = 48;
+
+    const SCENES = [
+      {
+        id: "problem",
+        label: "1. The Problem",
+        start: 0,
+        end: 10,
+        imgSrc: "assets/scene1-problem.jpg",
+        tag: "ACT 01 // THE ADMISSIONS GAP",
+        accent: "#ff7b72",
+        title: "Missed Calls. Lost Context. Cold Leads.",
+        subtitle: "Priya called Tuesday about NEET with a ₹60,000 budget. By Friday, nobody remembered her preferences or followed up.",
+        hud: [
+          "MISSED CALLS: 14 UNTRACKED",
+          "CONTEXT: SCATTERED STICKY NOTES",
+          "HALLUCINATION RISK: HIGH"
+        ],
+        narration: "Admissions teams lose students in the gap between a missed call and a follow-up. Context gets lost, and generic bots guess fees."
+      },
+      {
+        id: "caller",
+        label: "2. Caller Memory",
+        start: 10,
+        end: 19,
+        imgSrc: "assets/scene2-caller.jpg",
+        tag: "ACT 02 // PERSONAL & LONG-HORIZON MEMORY",
+        accent: "#85d9e7",
+        title: "Meet Priya — Remembered Across Every Turn",
+        subtitle: "Degen Drive locks course (NEET), timing (Evening), and budget (₹60,000) into a session-isolated checkpoint.",
+        hud: [
+          "CALLER: PRIYA SHARMA (NEET)",
+          "MEMORY: EVENING · ₹60,000 BUDGET",
+          "SESSION: SHA-256 ISOLATED"
+        ],
+        narration: "When Priya reconnects, Degen Drive already knows she is preparing for NEET with a sixty-thousand-rupee budget and prefers evening callbacks."
+      },
+      {
+        id: "execution",
+        label: "3. Live Execution",
+        start: 19,
+        end: 31,
+        imgSrc: "assets/scene3-solution.jpg",
+        tag: "ACT 03 // MOSS FASTLANE-1 HOT PATH",
+        accent: "#d5f86b",
+        title: "Streamed Inference + Grounded Tool Calls",
+        subtitle: "POST /turn skips pre-Moss planners, queries MOSS_INDEX once, runs check_demo_slots, and emits a 4-metric receipt.",
+        hud: [
+          "TTFT: <200ms TARGET (STREAMED)",
+          "RETRIEVAL: X-Moss-Retrieve-Ms",
+          "TOOL: check_demo_slots · CHUNK: demo-slots"
+        ],
+        narration: "On every turn, Degen Drive streams directly from Moss Fastlane-1, selects tools like check_demo_slots from retrieved context, and logs four honest metrics."
+      },
+      {
+        id: "guardrails",
+        label: "4. Zero Hallucination",
+        start: 31,
+        end: 40,
+        imgSrc: "assets/degen-banner.jpg",
+        tag: "ACT 04 // STREAM-SAFE REFUSAL & RECOVERY",
+        accent: "#b9a5f9",
+        title: "If It's Not in the Index, Refuse & Escalate",
+        subtitle: "4/4 postProcessReply checks catch unverified ₹ figures, durations, and PII—replacing unsafe streams via SSE replace.",
+        hud: [
+          "GUARDRAIL: 4/4 POST-CHECKS PASSED",
+          "OUT-OF-INDEX: SSE replace -> REFUSAL",
+          "ESCALATION: DURABLE CASE SAVED"
+        ],
+        narration: "If a question is outside the index—like bus transport—Degen Drive refuses instead of guessing, emits an SSE replace event, and records a durable escalation."
+      },
+      {
+        id: "outcome",
+        label: "5. Policy Gate",
+        start: 40,
+        end: 48,
+        imgSrc: "assets/scene3-solution.jpg",
+        tag: "ACT 05 // EXPLICIT CONFIRMATION & EVAL",
+        accent: "#d5f86b",
+        title: "Explicit Booking Gate · 20/20 Golden-Set Pass",
+        subtitle: "Chat text never books. Bookings persist idempotently only via POST /api/degen/book with confirmed: true.",
+        hud: [
+          "BOOKING: confirmed: true REQUIRED",
+          "EVAL PASS RATE: 20 / 20 (100%)",
+          "REFUSAL RECALL: 100% (5 / 5)"
+        ],
+        narration: "Chat text never creates a booking. Only an explicit confirm action persists an idempotent demo slot, backed by a 100 percent golden-set evaluation."
+      }
+    ];
+
+    const images = {};
+    for (const s of SCENES) {
+      if (!images[s.imgSrc]) {
+        const img = new Image();
+        img.src = s.imgSrc;
+        images[s.imgSrc] = img;
+      }
+    }
+
+    let playing = false;
+    let t = 0;
+    let lastRaf = null;
+    let voiceOn = false;
+    let lastSpokenId = null;
+
+    const chaptersEl = document.getElementById("chapters");
+    SCENES.forEach(s => {
+      const b = document.createElement("button");
+      b.textContent = s.label;
+      b.dataset.id = s.id;
+      b.onclick = () => {
+        t = s.start;
+        lastSpokenId = null;
+        if (!playing) drawFrame();
+      };
+      chaptersEl.appendChild(b);
+    });
+
+    function speak(text) {
+      if (!voiceOn || !("speechSynthesis" in window)) return;
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.rate = 1.04;
+      window.speechSynthesis.speak(u);
+    }
+
+    function activeScene(time) {
+      return SCENES.find(s => time >= s.start && time < s.end) || SCENES[SCENES.length - 1];
+    }
+
+    function drawRoundedRect(x, y, w, h, r, fill, stroke) {
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, r);
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.5; ctx.stroke(); }
+    }
+
+    function wrapText(text, x, y, maxWidth, lineHeight) {
+      const words = text.split(" ");
+      let line = "";
+      let cy = y;
+      for (const word of words) {
+        const test = line ? line + " " + word : word;
+        if (ctx.measureText(test).width > maxWidth) {
+          ctx.fillText(line, x, cy);
+          line = word;
+          cy += lineHeight;
+        } else {
+          line = test;
+        }
+      }
+      if (line) ctx.fillText(line, x, cy);
+    }
+
+    function drawFrame() {
+      const scene = activeScene(t);
+      const localP = Math.min(1, Math.max(0, (t - scene.start) / (scene.end - scene.start)));
+
+      ctx.fillStyle = "#0b0d10";
+      ctx.fillRect(0, 0, W, H);
+
+      // Ken Burns pan & zoom on storyboard image
+      const img = images[scene.imgSrc];
+      if (img && img.complete && img.naturalWidth > 0) {
+        const zoom = 1.03 + localP * 0.08;
+        const panX = (localP - 0.5) * -36;
+        const panY = (localP - 0.5) * -18;
+        const dw = W * zoom;
+        const dh = H * zoom;
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, localP * 5);
+        ctx.drawImage(img, (W - dw) / 2 + panX, (H - dh) / 2 + panY, dw, dh);
+        ctx.restore();
+      }
+
+      // Dark cinematic vignette + bottom gradient
+      const grad = ctx.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, "rgba(11,13,16,0.55)");
+      grad.addColorStop(0.45, "rgba(11,13,16,0.18)");
+      grad.addColorStop(1, "rgba(11,13,16,0.92)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+
+      // Animated telemetry particles & tape line
+      ctx.strokeStyle = scene.accent;
+      ctx.globalAlpha = 0.35;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let x = 0; x <= W; x += 16) {
+        const wave = Math.sin((x * 0.015) + t * 4) * 10;
+        if (x === 0) ctx.moveTo(x, 66 + wave);
+        else ctx.lineTo(x, 66 + wave);
+      }
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      // Top-left act pill
+      drawRoundedRect(44, 34, 370, 32, 16, "rgba(16,18,21,0.85)", scene.accent);
+      ctx.fillStyle = scene.accent;
+      ctx.font = "700 13px Consolas, monospace";
+      ctx.fillText(scene.tag, 60, 55);
+
+      // Top-right HUD metrics
+      scene.hud.forEach((line, idx) => {
+        const boxW = 330;
+        const bx = W - boxW - 44;
+        const by = 34 + idx * 38;
+        const slide = Math.max(0, 1 - localP * 4) * 30;
+        drawRoundedRect(bx + slide, by, boxW, 30, 8, "rgba(16,18,21,0.82)", "#2c323c");
+        ctx.fillStyle = idx === 0 ? scene.accent : "#cfd6df";
+        ctx.font = "600 12px Consolas, monospace";
+        ctx.fillText(line, bx + 14 + slide, by + 19);
+      });
+
+      // Bottom cinematic caption bar
+      drawRoundedRect(44, H - 186, W - 88, 144, 14, "rgba(14,17,21,0.86)", "#262b33");
+      ctx.fillStyle = "#f2f4f7";
+      ctx.font = "800 32px Inter, Segoe UI, sans-serif";
+      ctx.fillText(scene.title, 72, H - 134);
+
+      ctx.fillStyle = "#b8c0cc";
+      ctx.font = "400 18px Inter, Segoe UI, sans-serif";
+      wrapText(scene.subtitle, 72, H - 96, W - 144, 26);
+
+      // Progress bar & chapter highlight
+      document.getElementById("fill").style.width = `${(t / TOTAL_DURATION) * 100}%`;
+      document.querySelectorAll("#chapters button").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.id === scene.id);
+      });
+
+      if (playing && lastSpokenId !== scene.id) {
+        lastSpokenId = scene.id;
+        speak(scene.narration);
+      }
+    }
+
+    function loop(now) {
+      if (!playing) return;
+      if (lastRaf === null) lastRaf = now;
+      const dt = (now - lastRaf) / 1000;
+      lastRaf = now;
+      t += dt;
+      if (t >= TOTAL_DURATION) {
+        t = TOTAL_DURATION;
+        playing = false;
+        document.getElementById("playBtn").textContent = "Play Demo";
+      }
+      drawFrame();
+      if (playing) requestAnimationFrame(loop);
+    }
+
+    document.getElementById("playBtn").onclick = () => {
+      playing = !playing;
+      if (playing && t >= TOTAL_DURATION) { t = 0; lastSpokenId = null; }
+      lastRaf = null;
+      document.getElementById("playBtn").textContent = playing ? "Pause" : "Play Demo";
+      if (playing) requestAnimationFrame(loop);
+      else if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    };
+
+    document.getElementById("restartBtn").onclick = () => {
+      t = 0;
+      lastSpokenId = null;
+      lastRaf = null;
+      playing = true;
+      document.getElementById("playBtn").textContent = "Pause";
+      requestAnimationFrame(loop);
+    };
+
+    document.getElementById("voiceBtn").onclick = (e) => {
+      voiceOn = !voiceOn;
+      e.target.textContent = `Narration: ${voiceOn ? "ON" : "OFF"}`;
+      if (!voiceOn && "speechSynthesis" in window) window.speechSynthesis.cancel();
+    };
+
+    document.getElementById("scrubber").onclick = (e) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      t = ratio * TOTAL_DURATION;
+      lastSpokenId = null;
+      drawFrame();
+    };
+
+    document.getElementById("exportBtn").onclick = () => {
+      if (typeof canvas.captureStream !== "function" || typeof MediaRecorder === "undefined") {
+        alert("Your browser does not support canvas MediaRecorder WebM export.");
+        return;
+      }
+      const stream = canvas.captureStream(30);
+      const recorder = new MediaRecorder(stream, { mimeType: "video/webm" });
+      const chunks = [];
+      recorder.ondataavailable = ev => { if (ev.data.size > 0) chunks.push(ev.data); };
+      recorder.onstop = () => {
+        const blob = new Blob(chunks, { type: "video/webm" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "degen-drive-demo.webm";
+        a.click();
+        URL.revokeObjectURL(url);
+        document.getElementById("exportBtn").textContent = "Export .webm Video";
+      };
+      t = 0;
+      lastSpokenId = null;
+      lastRaf = null;
+      playing = true;
+      document.getElementById("playBtn").textContent = "Pause";
+      document.getElementById("exportBtn").textContent = "Recording 48s...";
+      recorder.start();
+      requestAnimationFrame(loop);
+      setTimeout(() => {
+        if (recorder.state === "recording") recorder.stop();
+      }, TOTAL_DURATION * 1000 + 250);
+    };
+
+    // Initial render
+    setTimeout(drawFrame, 200);
+  </script>
+</body>
+</html>

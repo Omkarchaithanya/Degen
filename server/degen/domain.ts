@@ -4,14 +4,19 @@ import type {
   Booking,
   Caller,
   Course,
+  EscalationCase,
   KnowledgeRecord,
+  LongHorizonTask,
   Message,
   StateResponse,
+  TaskStep,
   Workspace,
 } from "@shared/degen";
 
 export const DEGEN_SLOTS = ["Thu 4:00 PM", "Sat 4:00 PM"] as const;
 export const DEMO_HOLD_DAYS = 7;
+export const REFUSAL_TEXT =
+  "I don't have verified information on that. A counselor will check and follow up.";
 
 export const DEGEN_KNOWLEDGE: KnowledgeRecord[] = [
   {
@@ -124,6 +129,8 @@ export function createDemoWorkspace(): Workspace {
     activity: [],
     knowledge: [],
     slots: [...DEGEN_SLOTS],
+    escalations: [],
+    tasks: [],
   };
 }
 
@@ -191,7 +198,11 @@ export function localReply(caller: Caller, text: string, sources: KnowledgeRecor
   const lower = text.toLowerCase();
   const prefix = resumed ? "Welcome back. I’ve restored where we left off. " : "";
   if (!sources.length) {
-    return `${prefix}I can help with ${caller.course} admissions, fees, scholarships, and demo scheduling. I don’t have a grounded answer for that question yet, so I’ll flag it for the admissions team rather than guess.`;
+    return `${prefix}${REFUSAL_TEXT}`;
+  }
+  const customSources = sources.filter(source => source.id.startsWith("custom-"));
+  if (customSources.length > 0) {
+    return `${prefix}${customSources.map(source => source.text).join(" ")}`;
   }
   const courseDetails = sources.filter(source => source.course === caller.course && (source.tags.includes("fee") || source.tags.includes("batch")));
   if (courseDetails.length > 0) {
@@ -268,4 +279,96 @@ export function newBooking(workspace: Workspace, caller: Caller, slot: string): 
     messageDraft: `WhatsApp draft only: ${caller.name} requested a ${caller.course} demo on ${slot}. Please confirm through the admissions desk.`,
     externalDelivery: false,
   };
+}
+
+export function addEscalation(
+  workspace: Workspace,
+  caller: Caller,
+  question: string,
+  reason: string,
+  evidenceIds: string[] = []
+): EscalationCase {
+  const existing = (workspace.escalations ?? []).find(
+    e => e.callerId === caller.id && e.question === question && e.status === "open"
+  );
+  if (existing) return existing;
+  const escalation: EscalationCase = {
+    id: `esc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    callerId: caller.id,
+    callerName: caller.name,
+    question,
+    reason,
+    evidenceIds,
+    status: "open",
+    assignedTo: "Admissions Desk",
+    createdAt: isoNow(),
+    resolvedAt: null,
+  };
+  workspace.escalations = [escalation, ...(workspace.escalations ?? [])];
+  return escalation;
+}
+
+export function upsertTask(
+  workspace: Workspace,
+  taskInput: {
+    idempotencyKey: string;
+    callerId: string;
+    kind: LongHorizonTask["kind"];
+    status: LongHorizonTask["status"];
+    step: TaskStep;
+    checkpoint: Record<string, unknown>;
+    actionResultRef?: string;
+    failureReason?: string;
+  }
+): LongHorizonTask {
+  const tasks = [...(workspace.tasks ?? [])];
+  const now = isoNow();
+  const idx = tasks.findIndex(t => t.idempotencyKey === taskInput.idempotencyKey);
+  if (idx >= 0) {
+    const existing = tasks[idx];
+    const updated: LongHorizonTask = {
+      ...existing,
+      status: taskInput.status,
+      steps: [...existing.steps, taskInput.step],
+      checkpoint: { ...existing.checkpoint, ...taskInput.checkpoint },
+      ...(taskInput.actionResultRef ? { actionResultRef: taskInput.actionResultRef } : {}),
+      ...(taskInput.failureReason ? { failureReason: taskInput.failureReason } : {}),
+      retries: taskInput.status === "failed" ? existing.retries + 1 : existing.retries,
+      updatedAt: now,
+    };
+    tasks[idx] = updated;
+    workspace.tasks = tasks;
+    return updated;
+  }
+  const created: LongHorizonTask = {
+    id: `task-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    callerId: taskInput.callerId,
+    kind: taskInput.kind,
+    status: taskInput.status,
+    steps: [taskInput.step],
+    checkpoint: taskInput.checkpoint,
+    ...(taskInput.actionResultRef ? { actionResultRef: taskInput.actionResultRef } : {}),
+    ...(taskInput.failureReason ? { failureReason: taskInput.failureReason } : {}),
+    idempotencyKey: taskInput.idempotencyKey,
+    retries: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+  workspace.tasks = [created, ...tasks].slice(0, 50);
+  return created;
+}
+
+export function interruptCallerTasks(workspace: Workspace, callerId: string): void {
+  const now = isoNow();
+  workspace.tasks = (workspace.tasks ?? []).map(task => {
+    if (task.callerId !== callerId || (task.status !== "running" && task.status !== "pending")) {
+      return task;
+    }
+    return {
+      ...task,
+      status: "interrupted",
+      steps: [...task.steps, { name: "interrupted", status: "interrupted", detail: "Caller disconnected; checkpoint saved", at: now }],
+      updatedAt: now,
+    };
+  });
 }

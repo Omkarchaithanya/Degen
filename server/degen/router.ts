@@ -3,12 +3,31 @@ import type { Request, Response } from "express";
 import { Router } from "express";
 import type { Caller, Course, KnowledgeRecord, StateResponse, Workspace } from "@shared/degen";
 import { activeBrainLabel, generateAgentReply, llmConfigured } from "./agent";
-import { addActivity, addMessage, addTrace, callbackGreeting, getCaller, isAllowedSlot, isSeedRecordId, newBooking, toStateResponse, workspaceKnowledge, workspaceSlots } from "./domain";
-import { mossConfigured, mossModel } from "./moss";
+import {
+  addActivity,
+  addEscalation,
+  addMessage,
+  addTrace,
+  callbackGreeting,
+  DEGEN_KNOWLEDGE,
+  getCaller,
+  interruptCallerTasks,
+  isAllowedSlot,
+  isSeedRecordId,
+  newBooking,
+  toStateResponse,
+  upsertTask,
+  workspaceKnowledge,
+  workspaceSlots,
+} from "./domain";
+import { mossConfigured, mossModel, syncMossIndex } from "./moss";
 import { DegenStore } from "./persistence";
 import {
   buildStructuredJoin,
+  cleanQueryText,
   extractLivePreferences,
+  isPromptInjection,
+  maskPii,
   retrieveHybridRag,
   routeNextAction,
 } from "./rag";
@@ -164,6 +183,9 @@ function slotsFrom(body: Record<string, unknown>): string[] {
 
 export function createDegenRouter(): Router {
   const router = Router();
+  if (mossConfigured()) {
+    void syncMossIndex(DEGEN_KNOWLEDGE);
+  }
 
   router.get("/state", async (req, res) => {
     try {
@@ -184,7 +206,10 @@ export function createDegenRouter(): Router {
         const store = await DegenStore.create(hash);
         const workspace = await store.load();
         const caller = getCaller(workspace, id);
-        for (const candidate of workspace.callers) if (candidate.id !== caller.id && candidate.status === "connected") candidate.status = "interrupted";
+        for (const candidate of workspace.callers) if (candidate.id !== caller.id && candidate.status === "connected") {
+          candidate.status = "interrupted";
+          interruptCallerTasks(workspace, candidate.id);
+        }
         const savedNextStep = caller.nextStep;
         const resumed = caller.messages.length > 0 || savedNextStep !== "Callback not started" || workspace.bookings.some(booking => booking.callerId === caller.id);
         workspace.activeCallerId = caller.id;
@@ -214,6 +239,7 @@ export function createDegenRouter(): Router {
         const caller = getCaller(workspace, callerIdFrom(body));
         caller.status = "interrupted";
         caller.nextStep = "Resume this caller with the saved transcript and decisions";
+        interruptCallerTasks(workspace, caller.id);
         addMutationTrace(workspace, caller, "Callback interrupted; transcript and next step retained.");
         await store.save(workspace);
         return stateFor(workspace, store.mode);
@@ -274,6 +300,15 @@ export function createDegenRouter(): Router {
         const booking = newBooking(workspace, caller, slot);
         workspace.bookings.push(booking);
         caller.nextStep = `Follow up on the internal ${booking.slot} booking; WhatsApp remains a draft only`;
+        upsertTask(workspace, {
+          idempotencyKey: `book:${caller.id}:${caller.course}:${slot}`,
+          callerId: caller.id,
+          kind: "demo_booking",
+          status: "completed",
+          step: { name: "persist-booking", status: "completed", detail: `Booked ${slot} internally`, at: new Date().toISOString() },
+          checkpoint: { slot, bookingId: booking.id },
+          actionResultRef: booking.id,
+        });
         addTrace(workspace, "persist-booking", "WRITE", "success", `Internal booking ${booking.id} saved; no external delivery was attempted.`);
         addActivity(workspace, caller.id, "booking", "Internal demo booked", `${booking.slot} · externalDelivery=false`);
         await store.save(workspace);
@@ -286,11 +321,13 @@ export function createDegenRouter(): Router {
   });
 
   router.post("/turn", async (req, res) => {
+    const requestStartedAt = performance.now();
     let hash: string;
     try {
       hash = sessionHash(req);
       const body = bodyObject(req);
-      const text = requiredString(body.text, "text", 2000);
+      const rawText = cleanQueryText(requiredString(body.text, "text", 2000));
+      const text = maskPii(rawText).sanitized;
       await exclusive(hash, async () => {
         const store = await DegenStore.create(hash);
         const workspace = await store.load();
@@ -299,44 +336,74 @@ export function createDegenRouter(): Router {
         const slots = workspaceSlots(workspace);
         res.status(200).set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no" });
         res.flushHeaders();
-        res.write(`data: ${JSON.stringify({ type: "stage", stage: "retrieving", detail: `Filtering ${caller.course} records & recalling ${caller.name.split(" ")[0]}'s preferences…` })}\n\n`);
         const extractedPreferences = extractLivePreferences(text);
         if (Object.keys(extractedPreferences).length > 0) {
           caller.preferences = { ...caller.preferences, ...extractedPreferences };
         }
         const structuredJoin = buildStructuredJoin(workspace, caller, extractedPreferences);
-        const retrieval = retrieveHybridRag(caller.course, text, corpus);
-        const sources = retrieval.sources;
-        const localRetrievalMs = retrieval.retrievalMs;
         const alreadyBooked = workspace.bookings.some(b => b.callerId === caller.id);
+
+        // On the Moss hot path, skip local trigram RAG before inference so Moss
+        // performs colocated retrieval once. Local RAG runs only as fallback.
+        const injectionBlocked = isPromptInjection(text);
+        const useMossHotPath = mossConfigured() && !injectionBlocked;
+        const retrieval = useMossHotPath || injectionBlocked ? null : retrieveHybridRag(caller.course, text, corpus);
+        const sources = retrieval?.sources ?? [];
+        const localRetrievalMs = retrieval?.retrievalMs ?? null;
         const recommendedAction = routeNextAction(caller, sources, structuredJoin, alreadyBooked);
-        const ragContext = {
-          subQueries: retrieval.subQueries,
-          scoredRecords: retrieval.scoredRecords,
-          structuredJoin,
-          recommendedAction,
-        };
+        const ragContext = retrieval
+          ? {
+              subQueries: retrieval.subQueries,
+              scoredRecords: retrieval.scoredRecords,
+              structuredJoin,
+              recommendedAction,
+            }
+          : {
+              subQueries: [],
+              scoredRecords: [],
+              structuredJoin,
+              recommendedAction,
+            };
+
         addMessage(caller, "caller", text);
-        addTrace(
-          workspace,
-          "retrieve-course-context",
-          "READ",
-          sources.length ? "success" : "blocked",
-          sources.length
-            ? `Hybrid RAG matched ${sources.length} ${caller.course} record${sources.length === 1 ? "" : "s"} (${retrieval.subQueries.join(", ") || "semantic"}) in ${localRetrievalMs.toFixed(1)} ms.`
-            : "No grounded record matched; escalation required."
-        );
+        const turnTaskKey = `turn:${caller.id}:${caller.messages.length}`;
+        upsertTask(workspace, {
+          idempotencyKey: turnTaskKey,
+          callerId: caller.id,
+          kind: "callback_turn",
+          status: "running",
+          step: { name: "turn-started", status: "running", detail: text.slice(0, 80), at: new Date().toISOString() },
+          checkpoint: { messageCount: caller.messages.length, course: caller.course },
+        });
+        await store.save(workspace);
+
         const brain = brainInfo().brain;
-        res.write(`data: ${JSON.stringify({ type: "stage", stage: "inferring", detail: sources.length ? `Hybrid RAG matched ${sources.length} ${caller.course} record${sources.length === 1 ? "" : "s"} in ${localRetrievalMs.toFixed(1)} ms · ${brain} planning tools…` : `No grounded course record matched · ${brain} preparing escalation…`, retrievalMs: localRetrievalMs, sourceCount: sources.length })}\n\n`);
+        if (!useMossHotPath) {
+          res.write(`data: ${JSON.stringify({ type: "stage", stage: "retrieving", detail: `Filtering ${caller.course} records & recalling ${caller.name.split(" ")[0]}'s preferences…` })}\n\n`);
+          addTrace(
+            workspace,
+            "retrieve-course-context",
+            "READ",
+            sources.length ? "success" : "blocked",
+            sources.length
+              ? `Hybrid RAG matched ${sources.length} ${caller.course} record${sources.length === 1 ? "" : "s"} (${retrieval!.subQueries.join(", ") || "semantic"}) in ${localRetrievalMs!.toFixed(1)} ms.`
+              : "No grounded record matched; escalation required."
+          );
+          res.write(`data: ${JSON.stringify({ type: "stage", stage: "inferring", detail: sources.length ? `Hybrid RAG matched ${sources.length} ${caller.course} record${sources.length === 1 ? "" : "s"} in ${localRetrievalMs!.toFixed(1)} ms · ${brain} planning tools…` : `No grounded course record matched · ${brain} preparing escalation…`, retrievalMs: localRetrievalMs, sourceCount: sources.length })}\n\n`);
+        }
+
         let streamed = false;
+        let replaced = false;
         const result = await generateAgentReply(
           {
             workspace,
+            workspaceScope: hash,
             caller,
             knowledge: corpus,
             history: caller.messages,
             sources,
             localRetrievalMs,
+            requestStartedAt,
             ragContext,
             retrieve: query => retrieveHybridRag(caller.course, query, corpus).sources,
             checkSlots: () => ({
@@ -344,9 +411,18 @@ export function createDegenRouter(): Router {
               booked: workspace.bookings.some(b => b.callerId === caller.id),
               seatNote: structuredJoin.seatCapacity,
             }),
+            escalate: reason => {
+              const esc = addEscalation(workspace, caller, text, reason, sources.map(s => s.id));
+              return { escalationId: esc.id, status: esc.status };
+            },
             onTool: (tool, detail) => {
               const kind = tool === "escalate_to_admissions" ? "blocked" : "success";
               addTrace(workspace, tool, "READ", kind as "success" | "blocked", detail);
+            },
+            onReplace: replacementText => {
+              replaced = true;
+              streamed = true;
+              res.write(`data: ${JSON.stringify({ type: "replace", text: replacementText })}\n\n`);
             },
           },
           delta => {
@@ -355,7 +431,6 @@ export function createDegenRouter(): Router {
           }
         );
         result.receipt.plan = result.plan;
-        result.receipt.brain = brainInfo().brain;
         const postCheck = result.receipt.rag?.postCheck;
         if (postCheck) {
           addTrace(
@@ -368,15 +443,24 @@ export function createDegenRouter(): Router {
               : `Post-processing flagged: ${postCheck.notes.join(" ")}`
           );
         }
-        res.write(`data: ${JSON.stringify({ type: "stage", stage: "persisting", detail: "Saving conversation, caller memory, and action trace to MySQL…" })}\n\n`);
+        res.write(`data: ${JSON.stringify({ type: "stage", stage: "persisting", detail: "Saving conversation, caller memory, and action trace to workspace…" })}\n\n`);
         caller.status = "connected";
         caller.nextStep = result.receipt.sources.length ? "Confirm the caller's decision or schedule the next step" : "Escalate the unanswered question to admissions";
         const message = addMessage(caller, "agent", result.text, result.receipt);
+        upsertTask(workspace, {
+          idempotencyKey: turnTaskKey,
+          callerId: caller.id,
+          kind: "callback_turn",
+          status: result.receipt.intent === "escalation" ? "blocked" : "completed",
+          step: { name: "turn-completed", status: "completed", detail: `mode=${result.receipt.mode} tool=${result.receipt.toolName ?? "none"}`, at: new Date().toISOString() },
+          checkpoint: { messageId: message.id, mode: result.receipt.mode, chunkId: result.receipt.chunkId },
+          actionResultRef: message.id,
+        });
         addTrace(workspace, "persist-conversation", "WRITE", "success", "Caller and agent messages, preferences, and next step persisted.");
-        addActivity(workspace, caller.id, "conversation", "Callback turn saved", `${result.receipt.mode} response · ${brainInfo().brain}`);
+        addActivity(workspace, caller.id, "conversation", "Callback turn saved", `${result.receipt.mode} response · ${result.receipt.brain ?? brain}`);
         await store.save(workspace);
         const state = stateFor(workspace, store.mode);
-        if (!streamed) res.write(`data: ${JSON.stringify({ type: "delta", text: result.text })}\n\n`);
+        if (!streamed && !replaced) res.write(`data: ${JSON.stringify({ type: "delta", text: result.text })}\n\n`);
         res.write(`data: ${JSON.stringify({ type: "complete", state, message })}\n\n`);
       });
       res.end();
@@ -446,6 +530,9 @@ export function createDegenRouter(): Router {
         addTrace(workspace, "workspace-write", "WRITE", "success", `Knowledge record "${record.title}" added; the agent will retrieve it on future turns.`);
         if (active) addActivity(workspace, active.id, "knowledge", "Knowledge added", record.title);
         await store.save(workspace);
+        if (mossConfigured()) {
+          await syncMossIndex(workspaceKnowledge(workspace));
+        }
         return stateFor(workspace, store.mode);
       });
       res.json(result);
@@ -467,6 +554,9 @@ export function createDegenRouter(): Router {
         if (workspace.knowledge.length === before) throw new HttpError(404, "Knowledge record not found in this workspace.");
         addTrace(workspace, "workspace-write", "WRITE", "success", `Knowledge record ${id} removed from the workspace.`);
         await store.save(workspace);
+        if (mossConfigured()) {
+          await syncMossIndex(workspaceKnowledge(workspace));
+        }
         return stateFor(workspace, store.mode);
       });
       res.json(result);
@@ -500,7 +590,10 @@ export function createDegenRouter(): Router {
     try {
       const hash = sessionHash(req);
       const body = bodyObject(req);
-      const query = requiredString(body.query, "query", 500);
+      const rawQuery = cleanQueryText(requiredString(body.query, "query", 500));
+      const pii = maskPii(rawQuery);
+      const query = pii.sanitized;
+      const injectionBlocked = isPromptInjection(query);
       const rawCourse = optionalString(body.course, "course", 16) ?? "NEET";
       if (rawCourse !== "NEET" && rawCourse !== "JEE") {
         throw new HttpError(400, "course must be NEET or JEE.");
@@ -538,6 +631,8 @@ export function createDegenRouter(): Router {
         return {
           course,
           query,
+          piiMasked: !pii.piiSafe,
+          injectionBlocked,
           retrievalMs: retrieval.retrievalMs,
           subQueries: retrieval.subQueries,
           scoredRecords: retrieval.scoredRecords,

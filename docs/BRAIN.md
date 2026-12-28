@@ -8,9 +8,9 @@ The app serves six pages: `/`, `/callers`, `/knowledge`, `/activity`, `/evidence
 
 The browser creates a high-entropy session token in `localStorage` and sends it as `X-Degen-Session`. The server hashes that token with SHA-256. A workspace snapshot contains callers, messages, preferences, bookings, activity, and trace records. With a usable `DATABASE_URL`, snapshots are stored in MySQL through Drizzle. If the database is not requested, the app uses process memory. If a requested database is unavailable, the request fails instead of claiming persistence.
 
-Moss is a server-only optional path. It posts to `https://inference.moss.dev/v1/responses` with `Authorization: Bearer project_id:project_key`, the `X-Moss-Indexes` header, model `moss/fastlane-1`, and streaming enabled. TTFT means dispatch to the first nonempty `response.output_text.delta`. Retrieval time comes only from `X-Moss-Retrieve-Ms`. Local rules have `ttftMs: null`; their lookup and processing timings are separate.
+Moss is the primary server-only path when `MOSS_PROJECT_ID` and `MOSS_PROJECT_KEY` are set. It posts to `https://inference.moss.dev/v1/responses` with `Authorization: Bearer project_id:project_key`, `indexes` + `X-Moss-Indexes`, model `moss/fastlane-1`, `stream: true`, and Moss-native server-side tools (`check_demo_slots`, `escalate_to_admissions`). Workspace knowledge is synced via `syncMossIndex()` on startup and on `POST`/`DELETE /knowledge`. End-to-end `ttftMs` is measured from `POST /turn` entry to the first SSE text delta; retrieval time comes only from `X-Moss-Retrieve-Ms` (`null` if absent). Local rules have `ttftMs: null` and use a workspace-scoped cache. Every turn logs `{ttft_ms, retrieval_ms, tool, chunk_id}` and replaces any failed-guardrail stream with `REFUSAL_TEXT` via an SSE `replace` event.
 
-Booking is an internal persisted record. It checks an allowed synthetic slot, requires `confirmed: true`, is idempotent for the same caller/course/slot, and creates a message draft. Calendar, WhatsApp, telephone, and automatic social-posting adapters are not connected. The app must not claim an external send, calendar event, real call, winning result, conversion lift, revenue range, or exact callback deadline.
+Booking is an internal persisted record. It checks an allowed synthetic slot, requires `confirmed: true`, is idempotent for the same caller/course/slot, and creates a message draft. Durable `escalations` and `tasks` checkpoints are persisted in the workspace snapshot. Calendar, WhatsApp, telephone, and automatic social-posting adapters are not connected. The app must not claim an external send, calendar event, real call, winning result, conversion lift, revenue range, or exact callback deadline.
 
 ## Product decision
 
@@ -18,12 +18,14 @@ All three hackathon themes are expressed by the same admissions callback. If the
 
 ## Source of truth
 
+- Agent brain & skills: `.agents/rules/project-brain.md` and `.agents/skills/*/SKILL.md`.
 - Product and stack: `requirements.md` and `architecture.md`.
 - Shared contract: `shared/degen.ts`.
-- API behavior: `server/degen/router.ts`, `server/degen/domain.ts`, `server/degen/moss.ts`, and `server/degen/persistence.ts`.
-- UI behavior: `client/src/pages/Home.tsx`, `client/src/components/degen/Workspace.tsx`, `Pages.tsx`, `useDegen.ts`, and `useVoice.ts`.
+- API & agent behavior: `server/degen/router.ts`, `server/degen/agent.ts`, `server/degen/rag.ts`, `server/degen/domain.ts`, `server/degen/moss.ts`, and `server/degen/persistence.ts`.
+- UI behavior: `client/src/pages/Home.tsx`, `client/src/components/degen/Workspace.tsx`, `Pages.tsx`, `useDegen.ts`, `useVoice.ts`, and `client/src/lib/degen.ts`.
+- Evaluation & audit: `scripts/eval.ts`, `AUDIT.md`, and `docs/HACKATHON_AUDIT.md`.
 - Source map and citations: [`RESOURCE_AUDIT.md`](RESOURCE_AUDIT.md), which this document does not replace.
-- Verification status: [`VERIFICATION.md`](VERIFICATION.md), [`CHECKLIST.md`](CHECKLIST.md) and [`HANDOVER.md`](HANDOVER.md). Engineering checks passed; live Moss proof and physical browser audio remain separate, unverified steps.
+- Verification status: [`VERIFICATION.md`](VERIFICATION.md), [`CHECKLIST.md`](CHECKLIST.md) and [`HANDOVER.md`](HANDOVER.md). Engineering checks and the 20-prompt local eval passed; live Moss proof and physical browser audio remain separate, unverified steps.
 
 ## Missing account steps
 

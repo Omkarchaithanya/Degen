@@ -47,9 +47,12 @@ export interface RagTelemetry {
 export interface Receipt {
   mode: AgentMode;
   ttftMs: number | null;
+  providerTtftMs?: number | null;
   retrievalMs: number | null;
   processingMs: number;
   intent: string;
+  toolName?: string | null;
+  chunkId?: string | null;
   sources: KnowledgeRecord[];
   rag?: RagTelemetry;
   /** Real tool steps the live planner executed for this turn. */
@@ -57,6 +60,38 @@ export interface Receipt {
   /** Human-readable brain that produced the answer (e.g. "Live LLM · gpt-6-luna"). */
   brain?: string;
   error?: string;
+}
+export interface EscalationCase {
+  id: string;
+  callerId: string;
+  callerName: string;
+  question: string;
+  reason: string;
+  evidenceIds: string[];
+  status: "open" | "resolved";
+  assignedTo: string;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+export interface TaskStep {
+  name: string;
+  status: "pending" | "running" | "completed" | "failed" | "blocked" | "interrupted";
+  detail?: string;
+  at: string;
+}
+export interface LongHorizonTask {
+  id: string;
+  callerId: string;
+  kind: "callback_turn" | "demo_booking" | "escalation";
+  status: "pending" | "running" | "completed" | "failed" | "blocked" | "interrupted";
+  steps: TaskStep[];
+  checkpoint: Record<string, unknown>;
+  actionResultRef?: string;
+  idempotencyKey: string;
+  retries: number;
+  failureReason?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 export interface Message {
   id: string;
@@ -117,6 +152,10 @@ export interface Workspace {
   knowledge?: KnowledgeRecord[];
   /** User-managed demo slot labels. Defaults to the seed slots. */
   slots?: string[];
+  /** Durable admissions escalation cases persisted across sessions. */
+  escalations?: EscalationCase[];
+  /** Durable long-horizon task checkpoints for recovery and idempotency. */
+  tasks?: LongHorizonTask[];
 }
 export interface StateResponse extends Workspace {
   knowledge: KnowledgeRecord[];
